@@ -20,7 +20,8 @@ Accounts and membership live in the Laravel API in `../scandoc-api`.
 | Append more scans or pages from an existing PDF | | ✓ |
 
 - Scanning: [`cunning_document_scanner`](https://pub.dev/packages/cunning_document_scanner), which uses ML Kit on
-  Android and VisionKit on iOS. It asks for camera permission itself.
+  Android and VisionKit on iOS. On Android the app must not declare the CAMERA
+  permission (see `AndroidManifest.xml`); on iOS the plugin asks for it.
 - PDFs: built on the device with [`pdf`](https://pub.dev/packages/pdf), on a background isolate.
 - Imported PDFs: each page is rendered to an image at 150 dpi (via `printing`), so it can be previewed, rotated and
   reordered like a scan. Their text is recognized again on export.
@@ -99,4 +100,4 @@ lib/
   only; in production it refuses. Add real in-app
   purchases (for example RevenueCat's `purchases_flutter`) and verify receipts on the server.
 - **Host the API on HTTPS** and build with `--dart-define=API_URL=https://...`.
-- Change the app ID `com.scandoc.scandoc` and replace the default launcher icons.
+- Change the app ID `com.scandoc.scandoc`.

@@ -1,5 +1,8 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
-    <uses-permission android:name="android.permission.CAMERA"/>
+    <!-- Do not declare the CAMERA permission. The scanner runs in Google Play
+         services, or in the phone's camera app as a fallback, and both use their
+         own permission. Declaring it here without asking the user for it makes
+         Android block the fallback with a SecurityException. -->
     <uses-permission android:name="android.permission.INTERNET"/>
     <application
         android:label="ScanDoc"
