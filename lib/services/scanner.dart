@@ -7,6 +7,11 @@ import 'package:printing/printing.dart';
 
 enum ScanMode { single, batch }
 
+/// Most pages one batch scan may return. This is our choice, not a scanner
+/// limit: every scanned image is copied and later put in a PDF in memory.
+/// More pages can still be appended to a document afterwards.
+const maxBatchPages = 50;
+
 /// Thrown when the user has refused camera access.
 class CameraDeniedException implements Exception {}
 
@@ -18,7 +23,7 @@ class CameraDeniedException implements Exception {}
 /// Returns scanned image paths, or an empty list if the user cancelled.
 Future<List<String>> scanDocuments(ScanMode mode) async {
   try {
-    final result = await CunningDocumentScanner.scanDocuments(noOfPages: mode == ScanMode.single ? 1 : 50);
+    final result = await CunningDocumentScanner.scanDocuments(noOfPages: mode == ScanMode.single ? 1 : maxBatchPages);
     final images = result?.images ?? const <String>[];
     // VisionKit on iOS always allows several pages, so enforce single mode here.
     return mode == ScanMode.single ? images.take(1).toList() : images;

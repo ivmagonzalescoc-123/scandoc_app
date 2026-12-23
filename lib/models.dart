@@ -81,6 +81,17 @@ class ScanDocument {
         margin: margin ?? this.margin,
       );
 
+  /// Same document with other pages, keeping its modified date.
+  ScanDocument withPages(List<ScanPage> pages) => ScanDocument(
+        id: id,
+        name: name,
+        createdAt: createdAt,
+        updatedAt: updatedAt,
+        pages: pages,
+        pageSize: pageSize,
+        margin: margin,
+      );
+
   Map<String, dynamic> toJson() => {
         'id': id,
         'name': name,

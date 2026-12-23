@@ -10,27 +10,100 @@ import '../models.dart';
 
 /// Files live under the app's private documents folder.
 class Storage {
-  Storage._(this.root);
+  Storage(this.root);
 
   final Directory root;
 
-  static Future<Storage> open() async => Storage._(await getApplicationDocumentsDirectory());
+  /// True when the document list was damaged and had to be restored at launch.
+  bool recovered = false;
+
+  Future<void> _lastSave = Future.value();
+
+  static Future<Storage> open() async => Storage(await getApplicationDocumentsDirectory());
 
   File resolve(String relativePath) => File('${root.path}/$relativePath');
 
   File get _index => resolve('documents.json');
 
+  File get _tmp => resolve('documents.json.tmp');
+  File get _backup => resolve('documents.json.bak');
+
+  /// Loads the document list. A damaged list never stops the app from opening:
+  /// it is set aside, and the previous copy (or the page images themselves) is
+  /// used instead.
   Future<List<ScanDocument>> loadDocuments() async {
-    if (!await _index.exists()) return [];
-    final data = jsonDecode(await _index.readAsString()) as List;
-    return data.map((d) => ScanDocument.fromJson(d as Map<String, dynamic>)).toList();
+    final hasIndex = await _index.exists();
+    if (hasIndex) {
+      final docs = await _tryRead(_index);
+      if (docs != null) return docs;
+      // Keep the damaged file, and keep the next save from replacing the good backup with it.
+      await _index.rename(resolve('documents.damaged-${DateTime.now().millisecondsSinceEpoch}.json').path);
+    } else {
+      // The app was killed between the two renames of a save: the temp file is complete and newest.
+      final docs = await _tryRead(_tmp);
+      if (docs != null) return docs;
+    }
+
+    final hasBackup = await _backup.exists();
+    if (!hasIndex && !hasBackup) return [];
+
+    recovered = true;
+    final backup = await _tryRead(_backup);
+    if (backup == null) return _rebuildFromPages();
+    // The backup is one save behind, so it may list pages deleted since.
+    return [
+      for (final d in backup)
+        d.withPages([
+          for (final p in d.pages)
+            if (await resolve(p.file).exists()) p,
+        ]),
+    ];
   }
 
-  /// Writes to a temp file first so a crash mid-write can't corrupt the list.
-  Future<void> saveDocuments(List<ScanDocument> docs) async {
-    final tmp = resolve('documents.json.tmp');
-    await tmp.writeAsString(jsonEncode(docs.map((d) => d.toJson()).toList()), flush: true);
-    await tmp.rename(_index.path);
+  Future<List<ScanDocument>?> _tryRead(File file) async {
+    try {
+      final data = jsonDecode(utf8.decode(await file.readAsBytes())) as List;
+      return data.map((d) => ScanDocument.fromJson(d as Map<String, dynamic>)).toList();
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Last resort: puts every page image still on the device into one document.
+  Future<List<ScanDocument>> _rebuildFromPages() async {
+    final folder = Directory('${root.path}/pages');
+    if (!await folder.exists()) return [];
+    final names = [
+      await for (final f in folder.list())
+        if (f is File && RegExp(r'\.(jpg|png)$').hasMatch(f.path)) f.uri.pathSegments.last,
+    ]..sort(); // Ids start with the time, so this is scan order.
+
+    final pages = <ScanPage>[];
+    for (final name in names) {
+      try {
+        final (width, height) = await _imageSize(await resolve('pages/$name').readAsBytes());
+        pages.add(ScanPage(id: name.split('.').first, file: 'pages/$name', width: width, height: height));
+      } catch (_) {
+        // Not a readable image; leave the file alone.
+      }
+    }
+    if (pages.isEmpty) return [];
+    final now = DateTime.now();
+    return [ScanDocument(id: newId(), name: 'Recovered scans', createdAt: now, updatedAt: now, pages: pages)];
+  }
+
+  /// Saves run one at a time, in the order they were asked for, because they
+  /// share the same temp file. The previous list is kept as a backup.
+  Future<void> saveDocuments(List<ScanDocument> docs) {
+    final json = jsonEncode(docs.map((d) => d.toJson()).toList());
+    final save = _lastSave.then((_) async {
+      await _tmp.writeAsString(json, flush: true);
+      if (await _index.exists()) await _index.rename(_backup.path);
+      await _tmp.rename(_index.path);
+    });
+    // A failed save is reported to its caller but must not block later ones.
+    _lastSave = save.catchError((_) {});
+    return save;
   }
 
   /// Copies an image into permanent storage and reads its pixel size.
