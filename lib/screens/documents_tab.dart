@@ -1,14 +1,15 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
-import '../models.dart';
 import '../config.dart';
+import '../models.dart';
 import '../services/scanner.dart';
 import '../state/documents_store.dart';
 import '../state/membership_store.dart';
 import '../widgets/common.dart';
 import '../widgets/paper_preview.dart';
 import 'document_screen.dart';
+import 'page_editor_screen.dart';
 
 /// Runs the scanner and reports problems. Returns image paths, or [] if cancelled.
 Future<List<String>> runScanner(BuildContext context, ScanMode mode) async {
@@ -45,7 +46,7 @@ class _DocumentsTabState extends State<DocumentsTab> {
       if (images.isEmpty || !mounted) return;
       final doc = await context.read<DocumentsStore>().createFromScan(images);
       await cleanScannerCache();
-      if (mounted) _open(doc);
+      if (mounted) _open(doc, edit: true);
     } catch (e) {
       if (mounted) showMessage(context, 'Could not save scan', '$e');
     } finally {
@@ -53,8 +54,48 @@ class _DocumentsTabState extends State<DocumentsTab> {
     }
   }
 
-  void _open(ScanDocument doc) =>
-      Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => DocumentScreen(docId: doc.id)));
+  Future<void> _importPhotos() async {
+    try {
+      final photos = await pickPhotos();
+      if (photos.isEmpty || !mounted) return;
+      final store = context.read<DocumentsStore>();
+      final doc = await withProgress(context, 'Finding the paper in ${photos.length == 1 ? 'your photo' : 'your photos'}…',
+          () async {
+        final doc = await store.createFromScan(photos);
+        await store.autoCrop(doc.id, [for (final p in doc.pages) p.id]);
+        return doc;
+      });
+      if (mounted) _open(doc, edit: true);
+    } catch (e) {
+      if (mounted) showMessage(context, 'Could not import photos', '$e');
+    }
+  }
+
+  Future<void> _importPdf() async {
+    try {
+      final pages = await pickAndRenderPdf();
+      if (pages == null || pages.isEmpty || !mounted) return;
+      final store = context.read<DocumentsStore>();
+      final doc = await withProgress(context, 'Adding ${pages.length} pages…', () async {
+        final doc = await store.createFromScan(const []);
+        await store.appendRenderedPages(doc.id, pages);
+        return doc;
+      });
+      if (mounted) _open(doc);
+    } catch (_) {
+      if (mounted) {
+        showMessage(context, 'Could not import PDF',
+            'That file could not be read as a PDF. It may be damaged or password protected.');
+      }
+    }
+  }
+
+  /// Opens a document, with the page editor on top for pages just added.
+  void _open(ScanDocument doc, {bool edit = false}) {
+    final navigator = Navigator.of(context);
+    navigator.push(MaterialPageRoute<void>(builder: (_) => DocumentScreen(docId: doc.id)));
+    if (edit) navigator.push(MaterialPageRoute<void>(builder: (_) => PageEditorScreen(docId: doc.id)));
+  }
 
   Future<void> _confirmDelete(ScanDocument doc) async {
     final ok = await confirm(
@@ -124,6 +165,26 @@ class _DocumentsTabState extends State<DocumentsTab> {
                     ),
                   ],
                 ),
+                const SizedBox(height: 12),
+                Row(
+                  children: [
+                    Expanded(
+                      child: OutlinedButton.icon(
+                        onPressed: _busy ? null : _importPhotos,
+                        icon: const Icon(Icons.photo_library_outlined),
+                        label: const Text('Photos'),
+                      ),
+                    ),
+                    const SizedBox(width: 16),
+                    Expanded(
+                      child: OutlinedButton.icon(
+                        onPressed: _busy ? null : () => requirePremium(context, 'Importing PDFs', _importPdf),
+                        icon: const Icon(Icons.picture_as_pdf_outlined),
+                        label: const Text('PDF'),
+                      ),
+                    ),
+                  ],
+                ),
                 if (_busy)
                   const Padding(
                     padding: EdgeInsets.only(top: 16),
@@ -162,7 +223,7 @@ class _DocumentsTabState extends State<DocumentsTab> {
                               : PaperPreview(
                                   page: doc.pages.first,
                                   pageSize: doc.pageSize,
-                                  margin: doc.margin,
+                                  orientation: doc.orientation,
                                   width: 44,
                                   maxHeight: 58,
                                 ),

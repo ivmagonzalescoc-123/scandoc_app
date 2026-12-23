@@ -85,6 +85,41 @@ void main() {
     expect(file(page.file).existsSync(), isFalse);
   });
 
+  test('edits keep the original, clean up after themselves and can be undone', () async {
+    final photo = img.encodeJpg(img.Image(width: 200, height: 300)..clear(img.ColorRgb8(180, 170, 150)));
+    final page = await storage.storePageBytes(photo, 'jpg');
+    final store = DocumentsStore(storage, [doc('a', [page])]);
+    ScanPage now() => store.byId('a')!.pages.single;
+    int edited() => Directory('${root.path}/edited').listSync().length;
+
+    await store.editPages('a', [page.id], (p) => p.edits.withFilter(PageFilter.blackWhite));
+    await store.editPages('a', [page.id], (p) => p.edits.withCorners([0, 0, 0.5, 0, 0.5, 1, 0, 1]));
+    expect(now().edits.filter, PageFilter.blackWhite);
+    expect((now().width, now().height), (100, 299));
+    expect(now().original, page.file);
+    expect(edited(), 1);
+
+    final saved = (await Storage(root).loadDocuments()).single.pages.single;
+    expect((saved.file, saved.original), (now().file, page.file));
+    expect(saved.edits.corners, now().edits.corners);
+
+    await store.editPages('a', [page.id], (_) => const PageEdits());
+    expect((now().file, now().width, now().height), (page.file, 200, 300));
+    expect(edited(), 0);
+
+    await store.editPages('a', [page.id], (p) => p.edits.withFilter(PageFilter.enhance));
+    await store.deleteDocument('a');
+    expect(edited(), 0);
+    expect(file(page.file).existsSync(), isFalse);
+  });
+
+  test('sideways phone photos are stored upright', () async {
+    final photo = img.Image(width: 40, height: 20)..exif.imageIfd.orientation = 6;
+    final source = File('${root.path}/photo.jpg')..writeAsBytesSync(img.encodeJpg(photo));
+    final page = await storage.storePageImage(source.path);
+    expect((page.width, page.height), (20, 40));
+  });
+
   test('without any readable list, scans are recovered from the page images', () async {
     final a = await storage.storePageBytes(_png, 'png');
     final b = await storage.storePageBytes(_png, 'png');

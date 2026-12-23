@@ -1,12 +1,15 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
 import 'dart:math';
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
+import 'package:image/image.dart' as img;
 import 'package:path_provider/path_provider.dart';
 
 import '../models.dart';
+import 'image_ops.dart';
 import 'page_text.dart';
 
 /// Files live under the app's private documents folder.
@@ -55,11 +58,20 @@ class Storage {
     return [
       for (final d in backup)
         d.withPages([
-          for (final p in d.pages)
-            if (await resolve(p.file).exists()) p,
+          for (final p in d.pages) ?await _existing(p),
         ]),
     ];
   }
+
+  /// The page, its untouched original if only the edited image is gone, or null.
+  Future<ScanPage?> _existing(ScanPage p) async {
+    if (await resolve(p.file).exists()) return p;
+    if (p.original == p.file || !await resolve(p.original).exists()) return null;
+    final (width, height) = await imageSize(p.original);
+    return p.withImage(p.original, width, height, const PageEdits());
+  }
+
+  Future<(int, int)> imageSize(String relativePath) async => _imageSize(await resolve(relativePath).readAsBytes());
 
   Future<List<ScanDocument>?> _tryRead(File file) async {
     try {
@@ -110,7 +122,38 @@ class Storage {
   /// Copies an image into permanent storage and reads its pixel size.
   Future<ScanPage> storePageImage(String sourcePath) async {
     final bytes = await File(sourcePath).readAsBytes();
-    return storePageBytes(bytes, sourcePath.toLowerCase().endsWith('.png') ? 'png' : 'jpg');
+    if (bytes.length > 3 && bytes[0] == 0x89 && bytes[1] == 0x50) return storePageBytes(bytes, 'png');
+    if (bytes.length > 3 && bytes[0] == 0xFF && bytes[1] == 0xD8) {
+      return storePageBytes(await _upright(bytes), 'jpg');
+    }
+    // HEIC, WebP and so on: let the phone decode it, then keep a JPEG.
+    final codec = await ui.instantiateImageCodec(bytes);
+    final image = (await codec.getNextFrame()).image;
+    final (width, height) = (image.width, image.height);
+    final pixels = (await image.toByteData())!;
+    image.dispose();
+    codec.dispose();
+    return storePageBytes(await _encodeJpeg(pixels, width, height), 'jpg');
+  }
+
+  // Static, so the isolates don't try to copy the whole Storage object.
+  static Future<Uint8List> _upright(Uint8List bytes) => Isolate.run(() => uprightJpeg(bytes));
+
+  static Future<Uint8List> _encodeJpeg(ByteData rgba, int width, int height) => Isolate.run(
+        () => img.encodeJpg(
+          img.Image.fromBytes(width: width, height: height, bytes: rgba.buffer, numChannels: 4),
+          quality: 95,
+        ),
+      );
+
+  /// Saves an edited page. Kept apart from the originals in `pages/`, which are
+  /// what documents are rebuilt from if the list is lost.
+  Future<String> storeEdited(Uint8List jpeg) async {
+    final relative = 'edited/${newId()}.jpg';
+    final file = resolve(relative);
+    await file.parent.create(recursive: true);
+    await file.writeAsBytes(jpeg, flush: true);
+    return relative;
   }
 
   Future<ScanPage> storePageBytes(Uint8List bytes, String extension) async {

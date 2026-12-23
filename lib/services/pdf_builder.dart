@@ -34,7 +34,7 @@ Future<Uint8List> buildPdfSync(
 
   for (final page in doc.pages) {
     final image = pw.MemoryImage(File('$rootPath/${page.file}').readAsBytesSync());
-    final l = layoutPage(page, doc.pageSize, doc.margin);
+    final l = layoutPage(page, doc.pageSize, doc.orientation);
     final text = textFont == null ? const <PageTextLine>[] : readPageText(rootPath, page) ?? const [];
     if (text.isNotEmpty) font ??= PdfTtfFont(pdf.document, textFont!);
     final sideways = page.rotation == 90 || page.rotation == 270;

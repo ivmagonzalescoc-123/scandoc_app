@@ -1,6 +1,9 @@
+import 'dart:isolate';
+
 import 'package:flutter/foundation.dart';
 
 import '../models.dart';
+import '../services/image_ops.dart';
 import '../services/storage.dart';
 
 /// All documents on this device. Every change is saved to disk right away.
@@ -32,10 +35,84 @@ class DocumentsStore extends ChangeNotifier {
 
   /// Deletes page files no remaining document uses.
   Future<void> _deleteOrphans(Iterable<ScanPage> removed) async {
-    final inUse = {for (final d in _docs) for (final p in d.pages) p.file};
+    final inUse = {for (final d in _docs) for (final p in d.pages) ...[p.file, p.original]};
     for (final p in removed) {
-      if (!inUse.contains(p.file)) await storage.deletePageFile(p.file);
+      for (final file in {p.file, p.original}) {
+        if (!inUse.contains(file)) await storage.deletePageFile(file);
+      }
     }
+  }
+
+  /// Changes the edits of the given pages, one at a time, always starting from
+  /// the untouched original. [onProgress] gets the number of finished pages.
+  Future<void> editPages(
+    String docId,
+    Iterable<String> pageIds,
+    PageEdits Function(ScanPage page) change, {
+    void Function(int done)? onProgress,
+  }) async {
+    var done = 0;
+    for (final id in pageIds.toList()) {
+      final page = _page(docId, id);
+      if (page != null) await _editPage(docId, page, change(page));
+      onProgress?.call(++done);
+    }
+  }
+
+  /// Finds the paper in each page and crops to it. Returns how many were found.
+  Future<int> autoCrop(String docId, Iterable<String> pageIds, {void Function(int done)? onProgress}) async {
+    var found = 0, done = 0;
+    for (final id in pageIds.toList()) {
+      final page = _page(docId, id);
+      final corners = page == null ? null : await detectCorners(page);
+      if (page != null && corners != null) {
+        await _editPage(docId, page, page.edits.withCorners(corners));
+        found++;
+      }
+      onProgress?.call(++done);
+    }
+    return found;
+  }
+
+  /// Corners of the paper on the page's original image, or null if unclear.
+  Future<List<double>?> detectCorners(ScanPage page) => _detect(storage.resolve(page.original).path);
+
+  Future<Map<PageFilter, Uint8List>> filterPreviews(ScanPage page) =>
+      _previews(storage.resolve(page.original).path, page.edits);
+
+  // Static, so the isolates don't try to copy the whole store.
+  static Future<List<double>?> _detect(String path) => Isolate.run(() => detectDocumentFile(path));
+  static Future<Rendered> _render(String path, PageEdits edits) => Isolate.run(() => renderEditsFile(path, edits));
+  static Future<Map<PageFilter, Uint8List>> _previews(String path, PageEdits edits) =>
+      Isolate.run(() => filterPreviewsFile(path, edits));
+
+  ScanPage? _page(String docId, String pageId) => byId(docId)?.pages.where((p) => p.id == pageId).firstOrNull;
+
+  Future<void> _editPage(String docId, ScanPage page, PageEdits edits) async {
+    final String file;
+    final int width, height;
+    if (edits.isNone) {
+      if (page.file == page.original) return;
+      file = page.original;
+      (width, height) = await storage.imageSize(file);
+    } else {
+      final result = await _render(storage.resolve(page.original).path, edits);
+      file = await storage.storeEdited(result.bytes);
+      (width, height) = (result.width, result.height);
+    }
+    // Look the page up again: it may have been rotated or deleted meanwhile.
+    final current = _page(docId, page.id);
+    if (current == null) {
+      if (file != page.original) await storage.deletePageFile(file);
+      return;
+    }
+    await _update(
+      docId,
+      (d) => d.copyWith(
+        pages: [for (final p in d.pages) p.id == page.id ? p.withImage(file, width, height, edits) : p],
+      ),
+    );
+    await _deleteOrphans([current]);
   }
 
   static String _defaultName() {
@@ -88,10 +165,10 @@ class DocumentsStore extends ChangeNotifier {
     return created;
   }
 
-  Future<void> rotatePages(String docId, Set<String> pageIds) => _update(
+  Future<void> rotatePages(String docId, Set<String> pageIds, {int degrees = 90}) => _update(
         docId,
         (d) => d.copyWith(
-          pages: [for (final p in d.pages) pageIds.contains(p.id) ? p.copyWith(rotation: (p.rotation + 90) % 360) : p],
+          pages: [for (final p in d.pages) pageIds.contains(p.id) ? p.copyWith(rotation: (p.rotation + degrees) % 360) : p],
         ),
       );
 
@@ -114,8 +191,8 @@ class DocumentsStore extends ChangeNotifier {
   Future<void> rename(String docId, String name) =>
       _update(docId, (d) => d.copyWith(name: name.trim().isEmpty ? _defaultName() : name.trim()));
 
-  Future<void> setLayout(String docId, {PageSizeKey? pageSize, MarginKey? margin}) =>
-      _update(docId, (d) => d.copyWith(pageSize: pageSize, margin: margin));
+  Future<void> setLayout(String docId, {PageSizeKey? pageSize, PaperOrientation? orientation}) =>
+      _update(docId, (d) => d.copyWith(pageSize: pageSize, orientation: orientation));
 
   Future<void> deleteDocument(String docId) async {
     final doc = byId(docId);

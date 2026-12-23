@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:isolate';
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/services.dart';
@@ -6,6 +7,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
 
 import '../models.dart';
+import 'image_ops.dart';
 import 'page_text.dart';
 import 'pdf_builder.dart';
 import 'storage.dart';
@@ -26,6 +28,31 @@ Future<void> sharePdf(ScanDocument doc, Uint8List bytes) async {
   await SharePlus.instance.share(
     ShareParams(files: [XFile(file.path, mimeType: 'application/pdf')], title: doc.name),
   );
+}
+
+/// Shares every page as a JPEG picture.
+Future<void> shareImages(ScanDocument doc, Storage storage) async {
+  final dir = Directory('${(await getTemporaryDirectory()).path}/exports');
+  await dir.create(recursive: true);
+  final base = safeFileName(doc.name).replaceAll(RegExp(r'\.pdf$'), '');
+  final files = <XFile>[];
+  for (final (i, page) in doc.pages.indexed) {
+    final bytes = await _jpeg(storage.resolve(page.file).path, page.rotation);
+    final file = File('${dir.path}/$base ${i + 1}.jpg');
+    await file.writeAsBytes(bytes, flush: true);
+    files.add(XFile(file.path, mimeType: 'image/jpeg'));
+  }
+  await SharePlus.instance.share(ShareParams(files: files, title: doc.name));
+}
+
+Future<Uint8List> _jpeg(String path, int rotation) => Isolate.run(() => pageAsJpeg(path, rotation));
+
+/// All text recognized in the document, page by page.
+Future<String> documentText(ScanDocument doc, Storage storage) async {
+  await recognizeText(doc, storage.root.path);
+  return [
+    for (final page in doc.pages) (readPageText(storage.root.path, page) ?? const []).map((l) => l.text).join('\n'),
+  ].where((t) => t.isNotEmpty).join('\n\n');
 }
 
 /// Lets the user choose where to save it

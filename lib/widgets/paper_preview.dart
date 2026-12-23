@@ -9,13 +9,13 @@ import '../services/pdf_builder.dart';
 import '../state/documents_store.dart';
 
 /// Draws a page on its paper exactly as it will be exported: same paper size,
-/// margins, rotation and (for free users) watermark.
+/// rotation and (for free users) watermark.
 class PaperPreview extends StatelessWidget {
   const PaperPreview({
     super.key,
     required this.page,
     required this.pageSize,
-    required this.margin,
+    this.orientation = PaperOrientation.auto,
     required this.width,
     this.maxHeight,
     this.showWatermark = false,
@@ -23,7 +23,7 @@ class PaperPreview extends StatelessWidget {
 
   final ScanPage page;
   final PageSizeKey pageSize;
-  final MarginKey margin;
+  final PaperOrientation orientation;
 
   /// Rendered width of the paper; the paper shrinks to fit [maxHeight].
   final double width;
@@ -33,7 +33,7 @@ class PaperPreview extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final storage = context.read<DocumentsStore>().storage;
-    final l = layoutPage(page, pageSize, margin);
+    final l = layoutPage(page, pageSize, orientation);
     var scale = width / l.pageWidth;
     if (maxHeight != null && l.pageHeight * scale > maxHeight!) scale = maxHeight! / l.pageHeight;
 

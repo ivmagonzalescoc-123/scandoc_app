@@ -33,6 +33,13 @@ Future<List<String>> scanDocuments(ScanMode mode) async {
   }
 }
 
+/// Lets the user pick photos from the phone. Returns their paths, or an empty
+/// list if the user cancelled.
+Future<List<String>> pickPhotos() async {
+  final picked = await FilePicker.pickFiles(type: FileType.image);
+  return [for (final f in picked) ?f.path];
+}
+
 /// Lets the user pick a PDF and renders each of its pages to a PNG image,
 /// so imported pages can be previewed, rotated and reordered like scans.
 /// Returns null if the user cancelled.

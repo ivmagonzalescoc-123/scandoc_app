@@ -12,9 +12,12 @@ Accounts and membership live in the Laravel API in `../scandoc-api`.
 |---|:-:|:-:|
 | Single-page and batch scanning | ✓ | ✓ |
 | Automatic edge detection, perspective correction, drag-to-adjust corners | ✓ | ✓ |
-| Paper size (Fit to scan / A4 / Letter / Legal) and margins | ✓ | ✓ |
+| Import photos, with the paper found automatically | ✓ | ✓ |
+| Share pages as pictures, copy recognized text | ✓ | ✓ |
+| 13 paper sizes (A3 to A6, B4, B5, Letter, Legal, ID card…), portrait or landscape | ✓ | ✓ |
 | Save and share PDF | ✓ (small watermark at the bottom) | ✓ (no watermark) |
 | Searchable, copyable text in PDFs (OCR) | ✓ | ✓ |
+| Filters (Enhance, Vivid, Lighten, Grayscale, B&W), brightness, contrast, re-crop; one page or all | | ✓ |
 | Remove, reorder and rotate pages | | ✓ |
 | Cut selected pages into a new document | | ✓ |
 | Append more scans or pages from an existing PDF | | ✓ |
@@ -29,6 +32,12 @@ Accounts and membership live in the Laravel API in `../scandoc-api`.
   device, Latin script only. It runs on the first export of each page and is cached next to the page image. The text
   is placed invisibly over the scan (`assets/fonts/Roboto-Regular.ttf`, Apache 2.0).
 - A batch scan returns at most 50 pages (`maxBatchPages` in `scanner.dart`). This is an app setting, not a scanner limit.
+
+## Page editing
+
+Edits (`PageEdits`: filter, corners, brightness, contrast) are always applied to the untouched original in `pages/`,
+and the result is saved in `edited/`, so any change can be undone. Everything is plain Dart on a background isolate:
+`image_ops.dart` straightens pages and applies filters, `edge_detector.dart` finds the paper.
 
 ## Damaged document list
 
@@ -81,6 +90,8 @@ lib/
   services/
     scanner.dart               Native scanner + PDF import
     page_text.dart             Text recognition and its cache
+    image_ops.dart             Straightening, filters, brightness and contrast
+    edge_detector.dart         Finds the paper in a photo
     layout.dart                Paper sizes and image placement (shared by preview and PDF)
     pdf_builder.dart           PDF writer and watermark
     exporter.dart              Save / share
