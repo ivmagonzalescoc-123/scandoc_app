@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
+import '../models.dart';
 import '../state/membership_store.dart';
 import '../widgets/common.dart';
 import 'auth_screen.dart';
@@ -132,8 +133,10 @@ class _UpgradeScreenState extends State<UpgradeScreen> {
                     const PremiumBadge(),
                     const SizedBox(height: 8),
                     Text(
-                      'You’re on Premium (${user?.period}). '
-                      'Renews ${MaterialLocalizations.of(context).formatMediumDate(user!.expiresAt!)}.',
+                      user!.isPermanent
+                          ? 'You’re on permanent Premium.'
+                          : 'You’re on Premium (${periodLabel(user.period)}) until '
+                              '${MaterialLocalizations.of(context).formatMediumDate(user.expiresAt!)}.',
                     ),
                   ],
                 ),
@@ -191,6 +194,10 @@ class _UpgradeScreenState extends State<UpgradeScreen> {
                         width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
                     : const Icon(Icons.workspace_premium),
                 label: const Text('Subscribe'),
+              ),
+              TextButton(
+                onPressed: _busy ? null : () => redeemVoucher(context),
+                child: const Text('I have a voucher'),
               ),
               const SizedBox(height: 8),
               Text(

@@ -184,6 +184,7 @@ class ApiUser {
     required this.name,
     required this.email,
     required this.plan,
+    this.role = 'user',
     this.period,
     this.expiresAt,
   });
@@ -192,16 +193,28 @@ class ApiUser {
   final String name;
   final String email;
 
+  /// 'user', 'moderator' or 'admin'.
+  final String role;
+
+  bool get isAdmin => role == 'admin';
+
+  /// Admins and moderators can use the whole app and manage accounts.
+  bool get isStaff => isAdmin || role == 'moderator';
+
   /// 'free' or 'premium', as reported by the server at the last sync.
   final String plan;
 
-  /// 'monthly' or 'yearly' while premium.
+  /// 'weekly', 'monthly', 'yearly' or 'permanent' while premium.
   final String? period;
   final DateTime? expiresAt;
 
   /// Premium only counts while the paid period has not ended, so an expired
   /// plan turns free even when the phone is offline.
-  bool get isPremium => plan == 'premium' && expiresAt != null && expiresAt!.isAfter(DateTime.now());
+  bool get isPremium =>
+      plan == 'premium' && (isPermanent || (expiresAt != null && expiresAt!.isAfter(DateTime.now())));
+
+  /// Permanent Premium has no end date.
+  bool get isPermanent => plan == 'premium' && period == 'permanent';
 
   factory ApiUser.fromJson(Map<String, dynamic> j) {
     final m = j['membership'] as Map<String, dynamic>;
@@ -210,6 +223,7 @@ class ApiUser {
       id: j['id'] as int,
       name: j['name'] as String,
       email: j['email'] as String,
+      role: j['role'] as String? ?? 'user',
       plan: m['plan'] as String,
       period: m['period'] as String?,
       expiresAt: expires == null ? null : DateTime.parse(expires),
@@ -220,10 +234,144 @@ class ApiUser {
         'id': id,
         'name': name,
         'email': email,
+        'role': role,
         'membership': {
           'plan': plan,
           'period': period,
           'expires_at': expiresAt?.toIso8601String(),
         },
       };
+}
+
+/// 'monthly' -> 'Monthly'.
+String periodLabel(String? period) =>
+    period == null || period.isEmpty ? '' : period[0].toUpperCase() + period.substring(1);
+
+DateTime? _date(dynamic value) => value == null ? null : DateTime.parse(value as String).toLocal();
+
+/// One page of a list from the API.
+class PagedList<T> {
+  PagedList(this.items, {required this.hasMore, required this.total});
+
+  factory PagedList.fromJson(Map<String, dynamic> j, T Function(Map<String, dynamic>) item) {
+    final meta = j['meta'] as Map<String, dynamic>;
+    return PagedList(
+      [for (final e in j['data'] as List) item(e as Map<String, dynamic>)],
+      hasMore: (meta['current_page'] as int) < (meta['last_page'] as int),
+      total: meta['total'] as int,
+    );
+  }
+
+  final List<T> items;
+  final bool hasMore;
+  final int total;
+}
+
+/// An account as admins and moderators see it.
+class ManagedUser {
+  ManagedUser(this.account, {required this.disabled, required this.canManage, this.createdAt});
+
+  factory ManagedUser.fromJson(Map<String, dynamic> j) => ManagedUser(
+        ApiUser.fromJson(j),
+        disabled: j['disabled'] as bool,
+        canManage: j['can_manage'] as bool,
+        createdAt: _date(j['created_at']),
+      );
+
+  final ApiUser account;
+  final bool disabled;
+
+  /// Whether the signed-in admin or moderator may change this account.
+  final bool canManage;
+  final DateTime? createdAt;
+}
+
+/// One change to someone's Premium.
+class SubscriptionEvent {
+  SubscriptionEvent.fromJson(Map<String, dynamic> j)
+      : userId = (j['user'] as Map)['id'] as int,
+        userName = (j['user'] as Map)['name'] as String? ?? 'Deleted account',
+        actor = j['actor'] as String?,
+        voucher = j['voucher'] as String?,
+        action = j['action'] as String,
+        source = j['source'] as String,
+        period = j['period'] as String?,
+        expiresAt = _date(j['expires_at']),
+        createdAt = _date(j['created_at'])!,
+        amountCents = j['amount_cents'] as int?;
+
+  final int userId;
+  final String userName;
+  final String? actor;
+  final String? voucher;
+  final String action;
+  final String source;
+  final String? period;
+  final DateTime? expiresAt;
+  final DateTime createdAt;
+
+  /// Only sent to admins.
+  final int? amountCents;
+
+  String get title => action == 'ended' ? 'Premium ended' : '${periodLabel(period)} Premium';
+
+  String get how => switch (source) {
+        'purchase' => 'Purchased',
+        'voucher' => 'Voucher ${voucher ?? ''}'.trim(),
+        'staff' => 'By ${actor ?? 'staff'}',
+        _ => 'By the user',
+      };
+}
+
+class Voucher {
+  Voucher.fromJson(Map<String, dynamic> j)
+      : id = j['id'] as int,
+        code = j['code'] as String,
+        period = j['period'] as String,
+        maxUses = j['max_uses'] as int,
+        usedCount = j['used_count'] as int,
+        expiresAt = _date(j['expires_at']),
+        disabled = j['disabled'] as bool,
+        redeemable = j['redeemable'] as bool;
+
+  final int id;
+  final String code;
+  final String period;
+  final int maxUses;
+  final int usedCount;
+  final DateTime? expiresAt;
+  final bool disabled;
+  final bool redeemable;
+}
+
+class Overview {
+  Overview.fromJson(Map<String, dynamic> j)
+      : users = j['users'] as int,
+        newThisWeek = j['new_this_week'] as int,
+        premium = j['premium'] as int,
+        disabled = j['disabled'] as int;
+
+  final int users;
+  final int newThisWeek;
+  final int premium;
+  final int disabled;
+}
+
+class Revenue {
+  Revenue.fromJson(Map<String, dynamic> j)
+      : currency = j['currency'] as String,
+        totalCents = j['total_cents'] as int,
+        purchases = j['purchases'] as int,
+        months = [
+          for (final m in j['months'] as List) (month: m['month'] as String, cents: m['amount_cents'] as int),
+        ];
+
+  final String currency;
+  final int totalCents;
+  final int purchases;
+
+  /// Newest first, as 'YYYY-MM'.
+  final List<({String month, int cents})> months;
+
+  String format(int cents) => '$currency ${(cents / 100).toStringAsFixed(2)}';
 }

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
@@ -19,6 +21,7 @@ class AuthScreen extends StatefulWidget {
 class _AuthScreenState extends State<AuthScreen> {
   bool _signup = false;
   bool _loading = false;
+  bool _slow = false;
   String? _error;
   bool _offline = false;
   final _name = TextEditingController();
@@ -43,6 +46,9 @@ class _AuthScreenState extends State<AuthScreen> {
       _error = null;
     });
     final membership = context.read<MembershipStore>();
+    final slowTimer = Timer(const Duration(seconds: 5), () {
+      if (mounted) setState(() => _slow = true);
+    });
     try {
       final user = _signup
           ? await membership.signUp(_name.text, _email.text, _password.text)
@@ -56,12 +62,19 @@ class _AuthScreenState extends State<AuthScreen> {
         Navigator.of(context).pop();
       }
     } catch (e) {
+      if (!mounted) return;
       setState(() {
         _error = '$e';
         _offline = e is NetworkException;
       });
     } finally {
-      if (mounted) setState(() => _loading = false);
+      slowTimer.cancel();
+      if (mounted) {
+        setState(() {
+          _loading = false;
+          _slow = false;
+        });
+      }
     }
   }
 
@@ -153,6 +166,14 @@ class _AuthScreenState extends State<AuthScreen> {
                 ? const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2))
                 : Text(_signup ? 'Create account' : 'Log in'),
           ),
+          if (_slow) ...[
+            const SizedBox(height: 12),
+            Text(
+              'Waking up the server. This can take up to a minute…',
+              textAlign: TextAlign.center,
+              style: TextStyle(color: theme.colorScheme.onSurfaceVariant),
+            ),
+          ],
         ],
       ),
     );

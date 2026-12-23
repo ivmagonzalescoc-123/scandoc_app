@@ -111,7 +111,7 @@ class _DocumentsTabState extends State<DocumentsTab> {
   @override
   Widget build(BuildContext context) {
     final docs = context.watch<DocumentsStore>().documents;
-    final isPremium = context.watch<MembershipStore>().isPremium;
+    final membership = context.watch<MembershipStore>();
     final theme = Theme.of(context);
 
     return SafeArea(
@@ -130,9 +130,9 @@ class _DocumentsTabState extends State<DocumentsTab> {
                         style: theme.textTheme.headlineMedium?.copyWith(fontWeight: FontWeight.w800),
                       ),
                     ),
-                    if (isPremium && !freeForAll)
+                    if (membership.isPremium && !freeForAll)
                       const PremiumBadge()
-                    else if (!freeForAll)
+                    else if (!membership.hasFullAccess)
                       TextButton(
                         onPressed: () => openUpgradeOrLogin(context),
                         style: TextButton.styleFrom(foregroundColor: premiumColor),

@@ -52,6 +52,11 @@ account, and quietly re-check the account when the app opens or comes back to th
 The account and its Premium end date are cached (token in the secure keychain/keystore), so Premium works offline
 until the paid period ends.
 
+## Admins and moderators
+
+They can use every feature and get an Admin tab for managing accounts, Premium and vouchers. Only admins see revenue and
+can add staff. The API checks the role on every request; see `../scandoc-api/README.md` for the first admin.
+
 ## Run it
 
 1. Start the API (Laragon terminal):
@@ -101,6 +106,7 @@ lib/
     documents_store.dart       Scan, append, cut, remove, rotate, reorder (saved to disk)
     membership_store.dart      Account session, offline cache, premium gating
   screens/                     Documents, document editor, profile, login, upgrade
+  screens/admin/               Users, subscriptions, vouchers and revenue, for admins and moderators
   widgets/                     Paper preview and shared bits
 ```
 

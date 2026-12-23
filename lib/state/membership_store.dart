@@ -35,8 +35,11 @@ class MembershipStore extends ChangeNotifier {
   /// Has a paid membership.
   bool get isPremium => _user?.isPremium ?? false;
 
+  /// Is an admin or moderator.
+  bool get isStaff => _user?.isStaff ?? false;
+
   /// May edit pages and export without the watermark.
-  bool get hasFullAccess => freeForAll || isPremium;
+  bool get hasFullAccess => freeForAll || isPremium || isStaff;
 
   /// When the account was last confirmed with the server.
   DateTime? get syncedAt => _syncedAt;
@@ -87,10 +90,12 @@ class MembershipStore extends ChangeNotifier {
     final token = _token;
     if (token == null) return;
     try {
-      await _saveSession(token, await _api.me(token));
+      final user = await _api.me(token);
+      // The user may have logged out while a sleeping server was starting.
+      if (_token == token) await _saveSession(token, user);
     } on ApiException catch (e) {
       // Token revoked or account removed: continue without an account.
-      if (e.status == 401) await _clearSession();
+      if (e.status == 401 && _token == token) await _clearSession();
     } on NetworkException {
       // Offline: keep using the cached account.
     }
@@ -121,21 +126,31 @@ class MembershipStore extends ChangeNotifier {
     await _clearSession();
   }
 
-  Future<void> _withToken(Future<ApiUser> Function(String token) call) async {
+  /// Runs an API call for the signed-in user, ending the session if the server
+  /// no longer accepts it.
+  Future<T> call<T>(Future<T> Function(Api api, String token) request) async {
     final token = _token;
     if (token == null) throw ApiException(401, 'Please log in first.');
     try {
-      await _saveSession(token, await call(token));
+      return await request(_api, token);
     } on ApiException catch (e) {
       if (e.status == 401) {
-        await _clearSession();
+        if (_token == token) await _clearSession();
         throw ApiException(401, 'Your session has ended. Please log in again.');
       }
+      // Access may have been taken away since the last check.
+      if (e.status == 403) await refresh();
       rethrow;
     }
   }
 
+  Future<void> _withToken(Future<ApiUser> Function(String token) request) async {
+    final (token, user) = await call((_, token) async => (token, await request(token)));
+    if (_token == token) await _saveSession(token, user);
+  }
+
   Future<void> updateName(String name) => _withToken((t) => _api.updateName(t, name.trim()));
   Future<void> upgrade(String period) => _withToken((t) => _api.subscribe(t, period));
+  Future<void> redeemVoucher(String code) => _withToken((t) => _api.redeemVoucher(t, code.trim()));
   Future<void> cancel() => _withToken(_api.cancelSubscription);
 }

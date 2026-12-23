@@ -145,6 +145,19 @@ Future<T> withProgress<T>(BuildContext context, String label, Future<T> Function
   }
 }
 
+/// Asks for a voucher code and adds its Premium to the account.
+Future<void> redeemVoucher(BuildContext context) async {
+  final membership = context.read<MembershipStore>();
+  final code = await promptText(context, title: 'Voucher code', initial: '');
+  if (code == null || code.trim().isEmpty || !context.mounted) return;
+  try {
+    await withProgress(context, 'Checking the voucher…', () => membership.redeemVoucher(code));
+    if (context.mounted) showMessage(context, 'Voucher added', 'You’re on Premium. Enjoy!');
+  } catch (e) {
+    if (context.mounted) showMessage(context, 'Could not use this voucher', '$e');
+  }
+}
+
 void openUpgradeOrLogin(BuildContext context) {
   final loggedIn = context.read<MembershipStore>().user != null;
   Navigator.of(context).push(

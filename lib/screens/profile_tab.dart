@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../config.dart';
+import '../models.dart';
 import '../state/documents_store.dart';
 import '../state/membership_store.dart';
 import '../widgets/common.dart';
@@ -99,6 +100,7 @@ class _ProfileTabState extends State<ProfileTab> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(user.name, style: theme.textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w700)),
+                    if (user.isStaff) Text(periodLabel(user.role), style: TextStyle(color: muted)),
                     if (!freeForAll) const SizedBox(height: 4),
                     if (!freeForAll)
                       premium ? const PremiumBadge(small: true) : Text('Free plan', style: TextStyle(color: muted)),
@@ -176,14 +178,24 @@ class _ProfileTabState extends State<ProfileTab> {
                             const Icon(Icons.workspace_premium, color: premiumColor),
                             const SizedBox(width: 8),
                             Text(
-                              'Premium · ${user!.period == 'yearly' ? 'Yearly' : 'Monthly'}',
+                              'Premium · ${periodLabel(user!.period)}',
                               style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700),
                             ),
                           ],
                         ),
                         const SizedBox(height: 6),
-                        Text('Renews on ${loc.formatMediumDate(user.expiresAt!)}', style: TextStyle(color: muted)),
+                        Text(
+                          user.isPermanent ? 'Never expires' : 'Active until ${loc.formatMediumDate(user.expiresAt!)}',
+                          style: TextStyle(color: muted),
+                        ),
                         const SizedBox(height: 16),
+                        if (!user.isPermanent) ...[
+                          OutlinedButton(
+                            onPressed: () => redeemVoucher(context),
+                            child: const Text('Redeem a voucher'),
+                          ),
+                          const SizedBox(height: 8),
+                        ],
                         OutlinedButton(
                           onPressed: _cancelling ? null : _cancel,
                           style: OutlinedButton.styleFrom(foregroundColor: theme.colorScheme.error),
@@ -207,6 +219,11 @@ class _ProfileTabState extends State<ProfileTab> {
                           icon: const Icon(Icons.workspace_premium),
                           label: const Text('Upgrade to Premium'),
                         ),
+                        if (user != null)
+                          TextButton(
+                            onPressed: () => redeemVoucher(context),
+                            child: const Text('Redeem a voucher'),
+                          ),
                       ],
               ),
             ),
