@@ -34,7 +34,7 @@ class DocumentsStore extends ChangeNotifier {
   Future<void> _deleteOrphans(Iterable<ScanPage> removed) async {
     final inUse = {for (final d in _docs) for (final p in d.pages) p.file};
     for (final p in removed) {
-      if (!inUse.contains(p.file)) await storage.deleteFile(p.file);
+      if (!inUse.contains(p.file)) await storage.deletePageFile(p.file);
     }
   }
 

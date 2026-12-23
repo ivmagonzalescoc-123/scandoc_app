@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:image/image.dart' as img;
@@ -45,6 +46,27 @@ void main() {
     expect(boxes[1], startsWith('0 0 595.28'));
     expect(boxes[2], startsWith('0 0 841.89'));
     expect(boxes[3], startsWith('0 0 595.28'));
+  });
+
+  test('recognized text is added invisibly, in every rotation', () async {
+    final textFile = File('${root.path}/pages/a.png.text.json');
+    // Second line has a character Roboto lacks; it must not break the export.
+    await textFile.writeAsString(jsonEncode([
+      ['Invoice “№ 42” – Año', 200, 100, 1000, 100, 200, 160],
+      ['日本 total', 200, 300, 600, 300, 200, 360],
+      ['', 0, 0, 0, 0, 0, 0],
+    ]));
+    addTearDown(textFile.delete);
+    final font = ByteData.sublistView(await File('assets/fonts/Roboto-Regular.ttf').readAsBytes());
+
+    final d = doc([0, 90, 180, 270], PageSizeKey.a4);
+    final searchable = await buildPdf(d, root.path, watermark: false, textFont: font);
+    expect(latin1.decode(searchable), contains('/ToUnicode'));
+    final out = Platform.environment['SCANDOC_PDF_OUT'];
+    if (out != null) await File(out).writeAsBytes(searchable);
+
+    final plain = latin1.decode(await buildPdfSync(d, root.path, watermark: false));
+    expect(plain.contains('/ToUnicode'), isFalse);
   });
 
   test('watermark adds a font; premium export has none', () async {

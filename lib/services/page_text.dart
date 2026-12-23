@@ -1,0 +1,68 @@
+import 'dart:convert';
+import 'dart:io';
+import 'dart:math';
+
+import 'package:google_mlkit_text_recognition/google_mlkit_text_recognition.dart';
+
+import '../models.dart';
+
+/// One line of recognized text and where it sits on the unrotated page image,
+/// in pixels. Corners are named from the reader's point of view, so a sideways
+/// line keeps its direction.
+class PageTextLine {
+  const PageTextLine(this.text, this.topLeft, this.topRight, this.bottomLeft);
+
+  final String text;
+  final Point<num> topLeft, topRight, bottomLeft;
+
+  List<dynamic> toJson() =>
+      [text, topLeft.x, topLeft.y, topRight.x, topRight.y, bottomLeft.x, bottomLeft.y];
+
+  factory PageTextLine.fromJson(List<dynamic> j) => PageTextLine(
+        j[0] as String,
+        Point(j[1] as num, j[2] as num),
+        Point(j[3] as num, j[4] as num),
+        Point(j[5] as num, j[6] as num),
+      );
+}
+
+/// Recognized text is cached next to the page image.
+String textFileFor(String pageFile) => '$pageFile.text.json';
+
+/// Reads the cached text of a page, or null if it was never recognized.
+List<PageTextLine>? readPageText(String rootPath, ScanPage page) {
+  try {
+    final data = jsonDecode(File('$rootPath/${textFileFor(page.file)}').readAsStringSync()) as List;
+    return [for (final line in data) PageTextLine.fromJson(line as List)];
+  } catch (_) {
+    return null; // Missing or damaged: recognize it again.
+  }
+}
+
+/// Recognizes the text of pages that have not been read yet (Latin script, on
+/// the device, works offline). Failures are skipped: the PDF is still exported,
+/// that page just isn't searchable.
+Future<void> recognizeText(ScanDocument doc, String rootPath) async {
+  final pending = [for (final p in doc.pages) if (readPageText(rootPath, p) == null) p];
+  if (pending.isEmpty) return;
+
+  final recognizer = TextRecognizer();
+  try {
+    for (final page in pending) {
+      try {
+        final result = await recognizer.processImage(InputImage.fromFilePath('$rootPath/${page.file}'));
+        final lines = [
+          for (final block in result.blocks)
+            for (final line in block.lines)
+              if (line.cornerPoints.length == 4)
+                PageTextLine(line.text, line.cornerPoints[0], line.cornerPoints[1], line.cornerPoints[3]),
+        ];
+        await File('$rootPath/${textFileFor(page.file)}').writeAsString(jsonEncode(lines), flush: true);
+      } catch (_) {}
+    }
+  } finally {
+    try {
+      await recognizer.close();
+    } catch (_) {}
+  }
+}

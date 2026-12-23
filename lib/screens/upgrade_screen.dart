@@ -17,6 +17,7 @@ const _features = [
   ('Automatic edge detection and crop', true),
   ('Paper size and margins', true),
   ('Save and share PDFs', true),
+  ('Searchable text in PDFs', true),
   ('PDFs without watermark', false),
   ('Remove, reorder and rotate pages', false),
   ('Cut pages into a new document', false),

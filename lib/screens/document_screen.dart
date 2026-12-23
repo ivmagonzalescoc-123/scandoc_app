@@ -52,12 +52,15 @@ class _DocumentScreenState extends State<DocumentScreen> {
     final storage = _store.storage;
     final watermark = !context.read<MembershipStore>().isPremium;
     try {
+      final bytes = await withProgress(
+        context,
+        'Building PDF…',
+        () => createPdf(doc, storage, watermark: watermark),
+      );
       if (share) {
-        await withProgress(context, 'Building PDF…', () async {
-          await sharePdf(doc, storage, watermark: watermark);
-        });
+        await sharePdf(doc, bytes);
       } else {
-        final saved = await savePdf(doc, storage, watermark: watermark);
+        final saved = await savePdf(doc, bytes);
         if (saved && mounted) {
           ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Saved ${safeFileName(doc.name)}')));
         }

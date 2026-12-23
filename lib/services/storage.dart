@@ -7,6 +7,7 @@ import 'dart:ui' as ui;
 import 'package:path_provider/path_provider.dart';
 
 import '../models.dart';
+import 'page_text.dart';
 
 /// Files live under the app's private documents folder.
 class Storage {
@@ -122,9 +123,11 @@ class Storage {
     return ScanPage(id: id, file: relative, width: width, height: height);
   }
 
-  Future<void> deleteFile(String relativePath) async {
-    final f = resolve(relativePath);
-    if (await f.exists()) await f.delete();
+  /// Deletes a page image and its recognized text.
+  Future<void> deletePageFile(String relativePath) async {
+    for (final f in [resolve(relativePath), resolve(textFileFor(relativePath))]) {
+      if (await f.exists()) await f.delete();
+    }
   }
 
   /// Reads image dimensions from the header without decoding all pixels.

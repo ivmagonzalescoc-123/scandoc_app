@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:image/image.dart' as img;
 import 'package:scandoc/models.dart';
+import 'package:scandoc/services/page_text.dart';
 import 'package:scandoc/services/storage.dart';
 import 'package:scandoc/state/documents_store.dart';
 
@@ -53,7 +54,7 @@ void main() {
     final deleted = await storage.storePageBytes(_png, 'png');
     await storage.saveDocuments([doc('good', [kept, deleted])]);
     await storage.saveDocuments([doc('newer', [kept])]);
-    await storage.deleteFile(deleted.file);
+    await storage.deletePageFile(deleted.file);
     await file('documents.json').writeAsBytes([0x5b, 0xff, 0x00]);
 
     final reopened = Storage(root);
@@ -74,6 +75,14 @@ void main() {
     await storage.saveDocuments([doc('new')]);
     await file('documents.json').rename(file('documents.json.tmp').path);
     expect((await Storage(root).loadDocuments()).single.name, 'new');
+  });
+
+  test('deleting a page also deletes its recognized text', () async {
+    final page = await storage.storePageBytes(_png, 'png');
+    final text = file(textFileFor(page.file))..writeAsStringSync('[]');
+    await storage.deletePageFile(page.file);
+    expect(text.existsSync(), isFalse);
+    expect(file(page.file).existsSync(), isFalse);
   });
 
   test('without any readable list, scans are recovered from the page images', () async {
