@@ -11,6 +11,7 @@ Accounts and membership live in the Laravel API in `../scandoc-api`.
 | Automatic edge detection, perspective correction, drag-to-adjust corners | ✓ | ✓ |
 | Paper size (Fit to scan / A4 / Letter / Legal) and margins | ✓ | ✓ |
 | Save and share PDF | ✓ (small watermark at the bottom) | ✓ (no watermark) |
+| Searchable, copyable text in PDFs (OCR) | ✓ | ✓ |
 | Remove, reorder and rotate pages | | ✓ |
 | Cut selected pages into a new document | | ✓ |
 | Append more scans or pages from an existing PDF | | ✓ |
@@ -19,7 +20,17 @@ Accounts and membership live in the Laravel API in `../scandoc-api`.
   Android and VisionKit on iOS. It asks for camera permission itself.
 - PDFs: built on the device with [`pdf`](https://pub.dev/packages/pdf), on a background isolate.
 - Imported PDFs: each page is rendered to an image at 150 dpi (via `printing`), so it can be previewed, rotated and
-  reordered like a scan. Text in imported pages is no longer selectable in the exported PDF.
+  reordered like a scan. Their text is recognized again on export.
+- Text recognition: [`google_mlkit_text_recognition`](https://pub.dev/packages/google_mlkit_text_recognition), on the
+  device, Latin script only. It runs on the first export of each page and is cached next to the page image. The text
+  is placed invisibly over the scan (`assets/fonts/Roboto-Regular.ttf`, Apache 2.0).
+- A batch scan returns at most 50 pages (`maxBatchPages` in `scanner.dart`). This is an app setting, not a scanner limit.
+
+## Damaged document list
+
+`documents.json` is saved one write at a time, and the previous version is kept as `documents.json.bak`. If the list
+can't be read at launch, it is set aside as `documents.damaged-*.json` and the backup is used, or the list is rebuilt
+from the page images. The user is told when this happens.
 
 ## Offline first
 
@@ -38,15 +49,16 @@ until the paid period ends.
 2. Start the emulator (or plug in a phone with USB debugging), then:
    ```
    cd c:\laragon\www\scandoc_app
-   flutter run
+   .\tool\run.ps1
    ```
-   The API address defaults to `http://10.84.1.132:8000/api` (this PC's Wi-Fi IP). If your IP changes:
+   This forwards port 8000 to this PC through adb, so it doesn't depend on the PC's IP address. For a device on the
+   same Wi-Fi without a cable, `.\tool\run.ps1 -Wifi` finds the current IP. To set the address yourself:
    ```
    flutter run --dart-define=API_URL=http://<your-ip>:8000/api
    ```
 
 Debug builds allow plain HTTP to reach the local API (`android/app/src/debug/AndroidManifest.xml`). Release builds
-only allow HTTPS.
+only allow HTTPS, and login shows an error if the build was made without an `https://` API_URL.
 
 ## Tests
 
@@ -64,6 +76,7 @@ lib/
   models.dart                  ScanPage, ScanDocument, ApiUser
   services/
     scanner.dart               Native scanner + PDF import
+    page_text.dart             Text recognition and its cache
     layout.dart                Paper sizes and image placement (shared by preview and PDF)
     pdf_builder.dart           PDF writer and watermark
     exporter.dart              Save / share
@@ -78,7 +91,8 @@ lib/
 
 ## Before release
 
-- **Payment is mocked.** The API grants Premium on `POST /api/subscription` without charging. Add real in-app
+- **Payment is mocked.** The API grants Premium on `POST /api/subscription` without charging, in local development
+  only; in production it refuses. Add real in-app
   purchases (for example RevenueCat's `purchases_flutter`) and verify receipts on the server.
 - **Host the API on HTTPS** and build with `--dart-define=API_URL=https://...`.
 - Change the app ID `com.scandoc.scandoc` and replace the default launcher icons.

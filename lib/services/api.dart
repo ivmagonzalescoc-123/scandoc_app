@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 
 import '../config.dart';
@@ -41,6 +42,9 @@ class Api {
   static const _timeout = Duration(seconds: 15);
 
   Future<dynamic> _request(String method, String path, {String? token, Map<String, dynamic>? body}) async {
+    if (kReleaseMode && !apiUrl.startsWith('https://')) {
+      throw ApiException(0, 'This build has no secure server address. Rebuild it with --dart-define=API_URL=https://…');
+    }
     final request = http.Request(method, Uri.parse('$apiUrl$path'))
       ..headers.addAll({
         'Accept': 'application/json',
