@@ -50,7 +50,7 @@ class _DocumentScreenState extends State<DocumentScreen> {
 
   Future<void> _export(ScanDocument doc, {required bool share}) async {
     final storage = _store.storage;
-    final watermark = !context.read<MembershipStore>().isPremium;
+    final watermark = !context.read<MembershipStore>().hasFullAccess;
     try {
       final bytes = await withProgress(
         context,
@@ -152,7 +152,7 @@ class _DocumentScreenState extends State<DocumentScreen> {
   @override
   Widget build(BuildContext context) {
     final doc = context.watch<DocumentsStore>().byId(widget.docId);
-    final isPremium = context.watch<MembershipStore>().isPremium;
+    final fullAccess = context.watch<MembershipStore>().hasFullAccess;
     final theme = Theme.of(context);
 
     if (doc == null) {
@@ -172,7 +172,7 @@ class _DocumentScreenState extends State<DocumentScreen> {
         actions: [
           TextButton.icon(
             onPressed: _toggleEdit,
-            icon: !isPremium && !_editing ? const Icon(Icons.lock, size: 16, color: premiumColor) : const SizedBox(),
+            icon: !fullAccess && !_editing ? const Icon(Icons.lock, size: 16, color: premiumColor) : const SizedBox(),
             label: Text(_editing ? 'Done' : 'Edit'),
           ),
         ],
@@ -216,7 +216,7 @@ class _DocumentScreenState extends State<DocumentScreen> {
                 margin: doc.margin,
                 width: screen.width - 32 - 48,
                 maxHeight: (screen.height * 0.45).clamp(200, 440),
-                showWatermark: !isPremium,
+                showWatermark: !fullAccess,
               ),
             ),
             const SizedBox(height: 20),
@@ -373,7 +373,7 @@ class _DocumentScreenState extends State<DocumentScreen> {
                         ),
                       ],
                     ),
-                    if (!isPremium)
+                    if (!fullAccess)
                       TextButton(
                         onPressed: () => openUpgradeOrLogin(context),
                         child: Text.rich(

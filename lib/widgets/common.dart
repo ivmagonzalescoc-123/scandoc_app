@@ -158,7 +158,7 @@ void openUpgradeOrLogin(BuildContext context) {
 /// Runs [action] for premium members; otherwise leads to login and/or the plans.
 void requirePremium(BuildContext context, String feature, VoidCallback action) async {
   final membership = context.read<MembershipStore>();
-  if (membership.isPremium) return action();
+  if (membership.hasFullAccess) return action();
   final loggedIn = membership.user != null;
   final go = await confirm(
     context,

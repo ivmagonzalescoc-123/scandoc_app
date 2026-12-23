@@ -5,6 +5,7 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../config.dart';
 import '../models.dart';
 import '../services/api.dart';
 
@@ -31,7 +32,11 @@ class MembershipStore extends ChangeNotifier {
 
   /// Signed-in user from the last successful sync, or null without an account.
   ApiUser? get user => _user;
+  /// Has a paid membership.
   bool get isPremium => _user?.isPremium ?? false;
+
+  /// May edit pages and export without the watermark.
+  bool get hasFullAccess => freeForAll || isPremium;
 
   /// When the account was last confirmed with the server.
   DateTime? get syncedAt => _syncedAt;

@@ -5,6 +5,9 @@ Accounts and membership live in the Laravel API in `../scandoc-api`.
 
 ## Features
 
+**Test phase:** everything below is currently unlocked for everyone, with no watermark and no account
+(`freeForAll` in `lib/config.dart`). To see the Free and Premium plans, run with `--dart-define=FREE_FOR_ALL=false`.
+
 | | Free | Premium |
 |---|:-:|:-:|
 | Single-page and batch scanning | ✓ | ✓ |
@@ -91,6 +94,7 @@ lib/
 
 ## Before release
 
+- **Everything is free** while `freeForAll` in `lib/config.dart` is true. Turn it off once payments work.
 - **Payment is mocked.** The API grants Premium on `POST /api/subscription` without charging, in local development
   only; in production it refuses. Add real in-app
   purchases (for example RevenueCat's `purchases_flutter`) and verify receipts on the server.

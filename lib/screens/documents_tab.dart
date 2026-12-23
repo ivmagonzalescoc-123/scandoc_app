@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../models.dart';
+import '../config.dart';
 import '../services/scanner.dart';
 import '../state/documents_store.dart';
 import '../state/membership_store.dart';
@@ -88,9 +89,9 @@ class _DocumentsTabState extends State<DocumentsTab> {
                         style: theme.textTheme.headlineMedium?.copyWith(fontWeight: FontWeight.w800),
                       ),
                     ),
-                    if (isPremium)
+                    if (isPremium && !freeForAll)
                       const PremiumBadge()
-                    else
+                    else if (!freeForAll)
                       TextButton(
                         onPressed: () => openUpgradeOrLogin(context),
                         style: TextButton.styleFrom(foregroundColor: premiumColor),

@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
+import '../config.dart';
 import '../state/documents_store.dart';
 import '../state/membership_store.dart';
 import '../widgets/common.dart';
@@ -64,7 +65,7 @@ class _ProfileTabState extends State<ProfileTab> {
     final membership = context.watch<MembershipStore>();
     final docs = context.watch<DocumentsStore>().documents;
     final user = membership.user;
-    final premium = membership.isPremium;
+    final premium = membership.isPremium && !freeForAll;
     final theme = Theme.of(context);
     final muted = theme.colorScheme.onSurfaceVariant;
     final loc = MaterialLocalizations.of(context);
@@ -98,8 +99,9 @@ class _ProfileTabState extends State<ProfileTab> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(user.name, style: theme.textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w700)),
-                    const SizedBox(height: 4),
-                    premium ? const PremiumBadge(small: true) : Text('Free plan', style: TextStyle(color: muted)),
+                    if (!freeForAll) const SizedBox(height: 4),
+                    if (!freeForAll)
+                      premium ? const PremiumBadge(small: true) : Text('Free plan', style: TextStyle(color: muted)),
                   ],
                 ),
               ),
@@ -142,8 +144,10 @@ class _ProfileTabState extends State<ProfileTab> {
                   Text('Using ScanDoc offline', style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700)),
                   const SizedBox(height: 8),
                   Text(
-                    'No account needed to scan and save PDFs. Log in or sign up to upgrade to Premium. '
-                    'That step needs an internet connection, and Premium keeps working offline afterwards.',
+                    freeForAll
+                        ? 'Every feature is free and works without an account.'
+                        : 'No account needed to scan and save PDFs. Log in or sign up to upgrade to Premium. '
+                            'That step needs an internet connection, and Premium keeps working offline afterwards.',
                     style: TextStyle(color: muted, height: 1.4),
                   ),
                   const SizedBox(height: 16),
@@ -157,55 +161,57 @@ class _ProfileTabState extends State<ProfileTab> {
               ),
             ),
           ),
-        const SizedBox(height: 24),
-        const SectionTitle('Membership'),
-        Card(
-          child: Padding(
-            padding: const EdgeInsets.all(16),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: premium
-                  ? [
-                      Row(
-                        children: [
-                          const Icon(Icons.workspace_premium, color: premiumColor),
-                          const SizedBox(width: 8),
-                          Text(
-                            'Premium · ${user!.period == 'yearly' ? 'Yearly' : 'Monthly'}',
-                            style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 6),
-                      Text('Renews on ${loc.formatMediumDate(user.expiresAt!)}', style: TextStyle(color: muted)),
-                      const SizedBox(height: 16),
-                      OutlinedButton(
-                        onPressed: _cancelling ? null : _cancel,
-                        style: OutlinedButton.styleFrom(foregroundColor: theme.colorScheme.error),
-                        child: _cancelling
-                            ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))
-                            : const Text('Cancel Premium'),
-                      ),
-                    ]
-                  : [
-                      Text('Free plan', style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700)),
-                      const SizedBox(height: 6),
-                      Text(
-                        'Scan and save PDFs with a small watermark. Upgrade to edit pages, import PDFs and export '
-                        'without the watermark.',
-                        style: TextStyle(color: muted, height: 1.4),
-                      ),
-                      const SizedBox(height: 16),
-                      FilledButton.icon(
-                        onPressed: () => openUpgradeOrLogin(context),
-                        style: FilledButton.styleFrom(backgroundColor: premiumColor),
-                        icon: const Icon(Icons.workspace_premium),
-                        label: const Text('Upgrade to Premium'),
-                      ),
-                    ],
+        if (!freeForAll) ...[
+          const SizedBox(height: 24),
+          const SectionTitle('Membership'),
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.all(16),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: premium
+                    ? [
+                        Row(
+                          children: [
+                            const Icon(Icons.workspace_premium, color: premiumColor),
+                            const SizedBox(width: 8),
+                            Text(
+                              'Premium · ${user!.period == 'yearly' ? 'Yearly' : 'Monthly'}',
+                              style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 6),
+                        Text('Renews on ${loc.formatMediumDate(user.expiresAt!)}', style: TextStyle(color: muted)),
+                        const SizedBox(height: 16),
+                        OutlinedButton(
+                          onPressed: _cancelling ? null : _cancel,
+                          style: OutlinedButton.styleFrom(foregroundColor: theme.colorScheme.error),
+                          child: _cancelling
+                              ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))
+                              : const Text('Cancel Premium'),
+                        ),
+                      ]
+                    : [
+                        Text('Free plan', style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700)),
+                        const SizedBox(height: 6),
+                        Text(
+                          'Scan and save PDFs with a small watermark. Upgrade to edit pages, import PDFs and export '
+                          'without the watermark.',
+                          style: TextStyle(color: muted, height: 1.4),
+                        ),
+                        const SizedBox(height: 16),
+                        FilledButton.icon(
+                          onPressed: () => openUpgradeOrLogin(context),
+                          style: FilledButton.styleFrom(backgroundColor: premiumColor),
+                          icon: const Icon(Icons.workspace_premium),
+                          label: const Text('Upgrade to Premium'),
+                        ),
+                      ],
+              ),
             ),
           ),
-        ),
+        ],
         const SizedBox(height: 24),
         const SectionTitle('On this device'),
         Row(
