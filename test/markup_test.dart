@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:image/image.dart' as img;
 import 'package:provider/provider.dart';
 import 'package:scandoc/models.dart';
+import 'package:scandoc/screens/document_screen.dart';
 import 'package:scandoc/screens/markup_screen.dart';
 import 'package:scandoc/screens/page_editor_screen.dart';
 import 'package:scandoc/services/ads.dart';
@@ -190,7 +191,7 @@ void main() {
         ads++;
         return toTheEnd;
       };
-      await tester.tap(find.text('Markup'));
+      await tester.tap(find.text('Draw'));
       await settle(tester);
       await tester.tap(find.text('Watch a short ad'));
       await settle(tester);
@@ -206,10 +207,92 @@ void main() {
 
     await tester.tap(find.byType(BackButton).evaluate().isEmpty ? find.byType(CloseButton) : find.byType(BackButton));
     await settle(tester);
-    await tester.tap(find.text('Markup'));
+    await tester.tap(find.text('Draw'));
     await settle(tester);
     expect(find.text('Draw and sign'), findsOneWidget);
     expect(ads, 2);
+  });
+
+  testWidgets('a PDF is signed from its own screen, on the chosen page', (tester) async {
+    await setUpStore(tester);
+    await tester.runAsync(() async {
+      await store.storage.saveSignatures([_signature]);
+      await store.insertRenderedPages('d', Stream.value(img.encodePng(img.Image(width: 120, height: 160))), at: 1);
+    });
+    SharedPreferences.setMockInitialValues({});
+    final prefs = await SharedPreferences.getInstance();
+    await tester.runAsync(() => store.unlockMarkup('d'));
+    await tester.pumpWidget(MultiProvider(
+      providers: [
+        ChangeNotifierProvider.value(value: store),
+        ChangeNotifierProvider(create: (_) => MembershipStore(Api(), prefs, null, null, null)),
+      ],
+      child: const MaterialApp(home: DocumentScreen(docId: 'd')),
+    ));
+    await settle(tester);
+    await tester.tap(find.text('Sign'));
+    await settle(tester);
+    expect(find.text('Which page do you want to sign?'), findsOneWidget);
+    await tester.tap(find.bySemanticsLabel('Page 2'));
+    await settle(tester);
+    // The saved signatures are offered at once.
+    await tester.tap(find.bySemanticsLabel('Use signature 1'));
+    await settle(tester);
+    await tester.tap(find.text('Save'));
+    await settle(tester);
+    await settle(tester);
+
+    expect(find.text('Page 2 saved'), findsOneWidget);
+    final [first, second] = store.byId('d')!.pages;
+    expect(first.edits.marks, isEmpty);
+    expect(second.edits.marks.single.type, MarkType.signature);
+    expect((second.width, second.height), (120, 160));
+  });
+
+  testWidgets('with Apply to all, a signature goes to the same place on every page', (tester) async {
+    await setUpStore(tester);
+    await tester.runAsync(() async {
+      await store.storage.saveSignatures([_signature]);
+      await store.insertRenderedPages('d', Stream.value(img.encodePng(img.Image(width: 160, height: 120))), at: 1);
+      await store.rotatePages('d', {store.byId('d')!.pages[1].id});
+      await store.unlockMarkup('d');
+    });
+    SharedPreferences.setMockInitialValues({});
+    final prefs = await SharedPreferences.getInstance();
+    await tester.pumpWidget(MultiProvider(
+      providers: [
+        ChangeNotifierProvider.value(value: store),
+        ChangeNotifierProvider(create: (_) => MembershipStore(Api(), prefs, null, null, null)),
+      ],
+      child: const MaterialApp(home: PageEditorScreen(docId: 'd')),
+    ));
+    await settle(tester);
+    await tester.tap(find.byType(Switch));
+    await tester.pump();
+    await tester.tap(find.text('Sign'));
+    await settle(tester);
+    expect(find.text('Goes on all 2 pages'), findsOneWidget);
+    await tester.tap(find.bySemanticsLabel('Use signature 1'));
+    await settle(tester);
+    final area = tester.getRect(find.byKey(const ValueKey('page')));
+    await tester.dragFrom(area.center, Offset(area.width * 0.2, area.height * 0.3));
+    await tester.pump();
+    await tester.tap(find.text('Save'));
+    for (var i = 0; i < 8 && store.byId('d')!.pages.any((p) => p.edits.marks.isEmpty); i++) {
+      await settle(tester);
+    }
+
+    final [first, second] = [for (final p in store.byId('d')!.pages) p.edits.marks.single];
+    expect(first.y, greaterThan(0.7));
+    // The second page is turned to the right by a quarter: its left side is up.
+    expect([second.x, second.y], [closeTo(first.y, 0.001), closeTo(1 - first.x, 0.001)]);
+    expect((first.turns, second.turns), (0, 3));
+  });
+
+  test('a mark is turned with its lines', () {
+    final turned = turnMark(_pen, 1);
+    expect(turned.strokes.single, [0.5, 0.1, 0.5, closeTo(0.9, 0.001)]);
+    expect(turnMark(turned, -1).strokes.single, [for (final v in _pen.strokes.single) closeTo(v, 0.001)]);
   });
 
   test('a signature is trimmed to what was drawn', () {

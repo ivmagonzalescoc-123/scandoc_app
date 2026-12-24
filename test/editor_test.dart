@@ -70,7 +70,7 @@ void main() {
     await pump(tester, const PageEditorScreen(docId: 'd'));
     expect(find.text('Page 1 of 3'), findsOneWidget);
 
-    await tester.tap(find.text('Right'));
+    await tester.tap(find.text('Rotate'));
     await tester.pump();
     expect(pages().map((p) => p.rotation), [90, 0, 0]);
     await tester.tap(find.text('Magic color'));
@@ -80,9 +80,9 @@ void main() {
 
     await tester.tap(find.byType(Switch));
     await tester.pump();
-    await tester.tap(find.text('Left'));
+    await tester.tap(find.text('Rotate'));
     await tester.pump();
-    expect(pages().map((p) => p.rotation), [0, 270, 270]);
+    expect(pages().map((p) => p.rotation), [180, 90, 90]);
     await tester.ensureVisible(find.text('B&W'));
     await tester.pump();
     await tester.tap(find.text('B&W'));
@@ -93,7 +93,7 @@ void main() {
 
   testWidgets('rotate, delete and black and white are free, other filters ask for Premium', (tester) async {
     await pump(tester, const PageEditorScreen(docId: 'd'), premium: false);
-    await tester.tap(find.text('Right'));
+    await tester.tap(find.text('Rotate'));
     await tester.pump();
     expect(pages()[0].rotation, 90);
     await tester.tap(find.text('B&W'));
@@ -135,7 +135,7 @@ void main() {
     await until(tester, () => find.text('Working…').evaluate().isEmpty);
   });
 
-  testWidgets('long press opens the page full screen, and paper sizes can be chosen', (tester) async {
+  testWidgets('paper sizes can be chosen, and holding a page selects it', (tester) async {
     await pump(tester, const DocumentScreen(docId: 'd'));
     await tester.tap(find.text('Paper size'));
     await tester.pumpAndSettle();
@@ -148,13 +148,155 @@ void main() {
     await tester.tapAt(const Offset(180, 20));
     await tester.pumpAndSettle();
 
-    await tester.scrollUntilVisible(find.text('2'), 200, scrollable: find.byType(Scrollable).first);
-    await tester.drag(find.byType(Scrollable).first, const Offset(0, -150));
+    await tester.drag(find.byType(CustomScrollView), const Offset(0, -600));
     await tester.pumpAndSettle();
-    await tester.longPress(find.text('2'));
+    await tester.longPress(find.bySemanticsLabel('Page 2'));
+    await tester.pumpAndSettle();
+    expect(find.text('1 selected'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  Future<void> swipe(WidgetTester tester, double dx) async {
+    await tester.fling(find.byType(PageView), Offset(dx, 0), 1200);
+    await tester.pumpAndSettle();
+  }
+
+  /// Moves two fingers towards each other, by [by] pixels each.
+  Future<void> pinch(WidgetTester tester, double by) async {
+    final center = tester.getCenter(find.byType(PageView));
+    final fingers = [
+      await tester.startGesture(center - const Offset(100, 60), pointer: 11),
+      await tester.startGesture(center + const Offset(100, 60), pointer: 12),
+    ];
     await tester.pump();
-    await tester.pump(const Duration(seconds: 1));
+    for (var moved = 0.0; moved < by; moved += 5) {
+      await fingers[0].moveBy(const Offset(5, 3));
+      await fingers[1].moveBy(const Offset(-5, -3));
+      await tester.pump(const Duration(milliseconds: 16));
+    }
+    await fingers[0].up();
+    await fingers[1].up();
+    await tester.pumpAndSettle();
+  }
+
+  testWidgets('Edit opens the first page in full, and swiping goes through the others', (tester) async {
+    await pump(tester, const DocumentScreen(docId: 'd'));
+    await tester.tap(find.text('Edit'));
+    await tester.pumpAndSettle();
+    expect(find.text('Page 1 of 3'), findsOneWidget);
+    expect(tester.getRect(find.byKey(ValueKey(pages()[0].id))).width, 360);
+
+    await swipe(tester, -250);
     expect(find.text('Page 2 of 3'), findsOneWidget);
+    await tester.tap(find.text('Rotate'));
+    await tester.pump();
+    expect(pages().map((p) => p.rotation), [0, 90, 0]);
+    await swipe(tester, 250);
+    expect(find.text('Page 1 of 3'), findsOneWidget);
+    await tester.tap(find.text('Done'));
+    await tester.pumpAndSettle();
+    expect(find.byType(DocumentScreen), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('zooming out shows all pages, and a tap opens one', (tester) async {
+    await pump(tester, const PageEditorScreen(docId: 'd'));
+    // A small pinch springs back.
+    await pinch(tester, 20);
+    expect(find.text('Page 1 of 3'), findsOneWidget);
+    await pinch(tester, 70);
+    expect(find.text('3 pages'), findsOneWidget);
+    await tester.tap(find.bySemanticsLabel('Page 3'));
+    // It waits a moment for the large picture.
+    await tester.pump(const Duration(milliseconds: 200));
+    await tester.pumpAndSettle();
+    expect(find.text('Page 3 of 3'), findsOneWidget);
+
+    // Back goes to the page first, and only then away.
+    await tester.tap(find.byTooltip('All pages'));
+    await tester.pumpAndSettle();
+    expect(find.text('3 pages'), findsOneWidget);
+    await tester.binding.handlePopRoute();
+    await tester.pump(const Duration(milliseconds: 200));
+    await tester.pumpAndSettle();
+    expect(find.text('Page 3 of 3'), findsOneWidget);
+
+    // Deleting the last page moves to the one before it.
+    await tester.tap(find.text('Delete'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Delete').last);
+    await until(tester, () => pages().length == 2);
+    await tester.pumpAndSettle();
+    expect(find.text('Page 2 of 2'), findsOneWidget);
+    await swipe(tester, 250);
+    expect(find.text('Page 1 of 2'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('a zoomed page is moved around, not swiped away', (tester) async {
+    await pump(tester, const PageEditorScreen(docId: 'd'));
+    Matrix4 zoom() => tester
+        .widgetList<InteractiveViewer>(find.byType(InteractiveViewer, skipOffstage: false))
+        .firstWhere((v) => v.transformationController != null)
+        .transformationController!
+        .value;
+    Future<void> doubleTap() async {
+      await tester.tapAt(tester.getCenter(find.byType(PageView)));
+      await tester.pump(const Duration(milliseconds: 80));
+      await tester.tapAt(tester.getCenter(find.byType(PageView)));
+      await tester.pumpAndSettle();
+    }
+
+    await doubleTap();
+    expect(zoom().getMaxScaleOnAxis(), closeTo(2.5, 0.01));
+    final before = zoom().getTranslation().x;
+    await tester.drag(find.byType(PageView), const Offset(-100, 0));
+    await tester.pumpAndSettle();
+    expect(zoom().getTranslation().x, lessThan(before));
+    expect(find.text('Page 1 of 3'), findsOneWidget);
+    await doubleTap();
+    await swipe(tester, -250);
+    expect(find.text('Page 2 of 3'), findsOneWidget);
+    expect(zoom().getMaxScaleOnAxis(), 1);
+  });
+
+  testWidgets('held pages are deleted together', (tester) async {
+    await pump(tester, const PageEditorScreen(docId: 'd'));
+    final last = pages()[2].id;
+    await tester.tap(find.byTooltip('All pages'));
+    await tester.pumpAndSettle();
+    await tester.longPress(find.bySemanticsLabel('Page 1'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.bySemanticsLabel('Page 2'));
+    await tester.pump();
+    expect(find.text('2 selected'), findsOneWidget);
+    // Back only stops selecting.
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(find.text('3 pages'), findsOneWidget);
+
+    await tester.longPress(find.bySemanticsLabel('Page 1'));
+    await tester.pump();
+    await tester.tap(find.bySemanticsLabel('Page 2'));
+    await tester.pump();
+    await tester.tap(find.text('Delete'));
+    await tester.pumpAndSettle();
+    expect(find.text('Delete 2 pages?'), findsOneWidget);
+    await tester.tap(find.text('Delete').last);
+    await until(tester, () => find.text('1 page').evaluate().isNotEmpty);
+    expect(pages().single.id, last);
+
+    // An empty document can still get new pages.
+    await tester.tap(find.text('Select'));
+    await tester.pump();
+    await tester.tap(find.text('Select all'));
+    await tester.pump();
+    await tester.tap(find.text('Delete'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Delete').last);
+    await until(tester, () => find.text('Add pages').evaluate().isNotEmpty);
+    expect(pages(), isEmpty);
+    expect(find.text('There are no pages here.'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 }

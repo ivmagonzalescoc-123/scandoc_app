@@ -3,6 +3,8 @@ import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 
 import '../models.dart';
+import '../screens/markup_screen.dart';
+import '../screens/page_editor_screen.dart';
 import '../services/ads.dart';
 import '../services/exporter.dart';
 import '../services/storage.dart';
@@ -10,6 +12,7 @@ import '../state/documents_store.dart';
 import '../state/membership_store.dart';
 import 'common.dart';
 import 'glass.dart';
+import 'paper_preview.dart';
 
 // What can be done with a whole document, from its own screen or the list.
 
@@ -147,6 +150,85 @@ Future<bool> unlockMarkup(BuildContext context, ScanDocument doc) async {
   return true;
 }
 
+/// Puts a signature on one page. Returns the ID of that page, or null if
+/// nothing was signed.
+Future<String?> signDocument(BuildContext context, ScanDocument doc) async {
+  final store = context.read<DocumentsStore>();
+  final page = doc.pages.length == 1 ? doc.pages.single : await _choosePage(context, doc);
+  if (page == null || !context.mounted) return null;
+  if (!await unlockMarkup(context, doc) || !context.mounted) return null;
+  final marks = await Navigator.of(context).push(
+    MaterialPageRoute<List<Mark>>(fullscreenDialog: true, builder: (_) => MarkupScreen(page: page, sign: true)),
+  );
+  if (marks == null || !context.mounted) return null;
+  try {
+    await withProgress(
+      context,
+      'Saving the page…',
+      () => store.editPages(doc.id, [page.id], (p) => p.edits.withMarks(marks)),
+    );
+  } catch (e) {
+    if (context.mounted) showMessage(context, 'Could not save the page', '$e');
+    return null;
+  }
+  if (context.mounted) _snack(context, 'Page ${doc.pages.indexOf(page) + 1} saved');
+  return page.id;
+}
+
+Future<ScanPage?> _choosePage(BuildContext context, ScanDocument doc) => showGlassSheet<ScanPage>(
+      context,
+      title: 'Which page do you want to sign?',
+      builder: (sheet) {
+        final width = (MediaQuery.sizeOf(sheet).width - 40 - 24) / 3;
+        return [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(20, 4, 20, 12),
+            child: Wrap(
+              spacing: 12,
+              runSpacing: 12,
+              children: [
+                for (final (i, page) in doc.pages.indexed)
+                  Semantics(
+                    button: true,
+                    label: 'Page ${i + 1}',
+                    excludeSemantics: true,
+                    child: InkWell(
+                      borderRadius: BorderRadius.circular(8),
+                      onTap: () => Navigator.pop(sheet, page),
+                      child: SizedBox(
+                        width: width,
+                        child: Column(
+                          children: [
+                            SizedBox(
+                              height: width * 1.3,
+                              child: Center(
+                                child: PaperPreview(
+                                  page: page,
+                                  pageSize: doc.pageSize,
+                                  orientation: doc.orientation,
+                                  width: width,
+                                  maxHeight: width * 1.3,
+                                ),
+                              ),
+                            ),
+                            const SizedBox(height: 6),
+                            Text('${i + 1}'),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ];
+      },
+    );
+
+Future<void> _editPages(BuildContext context, ScanDocument doc) => Navigator.of(context).push(
+      MaterialPageRoute<void>(builder: (_) => PageEditorScreen(docId: doc.id)),
+    );
+
 /// Lets someone on the Free plan choose between an ad and Premium. Returns
 /// whether an ad was watched to the end.
 Future<bool> _watchAdOrUpgrade(BuildContext context, {required String title, required String premium}) async {
@@ -203,6 +285,18 @@ Future<void> showDocumentMenu(BuildContext context, ScanDocument doc) async {
           leading: const Icon(Icons.ios_share),
           title: const Text('Share PDF'),
           onTap: () => Navigator.pop(sheet, (BuildContext c, ScanDocument d) => exportPdf(c, d, share: true)),
+        ),
+        ListTile(
+          leading: const Icon(Icons.draw_outlined),
+          title: const Text('Sign'),
+          subtitle: const Text('Add your signature to a page'),
+          onTap: () => Navigator.pop(sheet, signDocument),
+        ),
+        ListTile(
+          leading: const Icon(Icons.tune),
+          title: const Text('Edit pages'),
+          subtitle: const Text('Filter, crop, rotate or delete them'),
+          onTap: () => Navigator.pop(sheet, _editPages),
         ),
         ListTile(
           leading: const Icon(Icons.image_outlined),

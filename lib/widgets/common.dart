@@ -91,9 +91,11 @@ Future<bool> confirm(
   required String action,
   bool destructive = false,
   String cancel = 'Cancel',
+  bool dismissible = true,
 }) async {
   final result = await showDialog<bool>(
     context: context,
+    barrierDismissible: dismissible,
     builder: (ctx) => AlertDialog(
       title: Text(title),
       content: body == null ? null : Text(body),

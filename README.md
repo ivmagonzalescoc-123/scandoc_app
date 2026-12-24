@@ -14,7 +14,7 @@ To unlock everything for everyone while testing, run with `--dart-define=FREE_FO
 | Import photos, with the paper found automatically | ✓ | ✓ |
 | Crop, rotate and delete pages | ✓ | ✓ |
 | Filters | Original, B&W | also Magic color, Vivid, Lighten, Grayscale |
-| Scan modes | ID card (both sides on one page), receipt, QR codes and barcodes (Android) | also book (split at the fold), whiteboard |
+| Scan modes | ID card (one side, or front and back together on one page), receipt, QR codes and barcodes (Android) | also book (split at the fold), whiteboard |
 | Draw, highlight, type and sign on pages | one document per ad watched | ✓ |
 | Download pages as pictures to the gallery, or share them; copy recognized text | ✓ | ✓ |
 | 13 paper sizes (A3 to A6, B4, B5, Letter, Legal, ID card…), portrait or landscape | ✓ | ✓ |
@@ -41,6 +41,10 @@ To unlock everything for everyone while testing, run with `--dart-define=FREE_FO
 - A batch scan returns at most 50 pages (`maxBatchPages` in `scanner.dart`). This is an app setting, not a scanner limit.
 
 ## Page editing
+
+**Edit** opens the page in full (`page_editor_screen.dart`). Swipe for the next one; "Apply to all" also puts a signature on every
+page. Pinching out or the grid button shows all pages: tap one to open it, hold one to select several and filter, rotate, move, cut
+or delete them together.
 
 Edits (`PageEdits`: filter, corners, brightness, contrast, sharpness, marks) are always applied to the untouched original in `pages/`,
 and the result is saved in `edited/`, so any change can be undone. Everything is plain Dart on a background isolate:

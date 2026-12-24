@@ -23,10 +23,16 @@ class CameraDeniedException implements Exception {}
 /// let the user drag the corners to adjust the crop. The scanner asks for
 /// camera permission itself the first time.
 ///
+/// With [enhance], Android's scanner also brightens and cleans up the picture.
+/// That suits paper, but spoils photos and colored cards.
+///
 /// Returns scanned image paths, or an empty list if the user cancelled.
-Future<List<String>> scanDocuments(ScanMode mode) async {
+Future<List<String>> scanDocuments(ScanMode mode, {bool enhance = true}) async {
   try {
-    final result = await CunningDocumentScanner.scanDocuments(noOfPages: mode == ScanMode.single ? 1 : maxBatchPages);
+    final result = await CunningDocumentScanner.scanDocuments(
+      noOfPages: mode == ScanMode.single ? 1 : maxBatchPages,
+      androidScannerMode: enhance ? AndroidScannerMode.full : AndroidScannerMode.base,
+    );
     final images = result?.images ?? const <String>[];
     // VisionKit on iOS always allows several pages, so enforce single mode here.
     return mode == ScanMode.single ? images.take(1).toList() : images;

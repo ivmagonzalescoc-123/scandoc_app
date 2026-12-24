@@ -84,6 +84,34 @@ TextPainter _textPainter(Mark mark, Size page) => TextPainter(
       textDirection: TextDirection.ltr,
     )..layout();
 
+/// The mark for a page that is turned [by] quarter turns less, so that it is
+/// seen at the same place and just as upright.
+Mark turnMark(Mark mark, int by) {
+  List<double> turn(double x, double y) {
+    for (var i = 0; i < by % 4; i++) {
+      (x, y) = (1 - y, x);
+    }
+    return [x, y];
+  }
+
+  final [x, y] = turn(mark.x, mark.y);
+  return Mark(
+    type: mark.type,
+    color: mark.color,
+    size: mark.size,
+    strokes: mark.isPlaced
+        ? mark.strokes
+        : [
+            for (final s in mark.strokes)
+              [for (var i = 0; i + 1 < s.length; i += 2) ...turn(s[i], s[i + 1])],
+          ],
+    text: mark.text,
+    x: x,
+    y: y,
+    turns: (mark.turns + by) % 4,
+  );
+}
+
 /// Height of a signature compared to its width.
 double signatureAspect(List<List<double>> strokes) {
   var bottom = 0.05;

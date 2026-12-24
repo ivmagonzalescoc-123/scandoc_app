@@ -17,7 +17,10 @@ typedef Rendered = ({Uint8List bytes, int width, int height});
 Rendered renderEdits(Uint8List original, PageEdits edits) {
   final decoded = img.decodeImage(original);
   if (decoded == null) throw const FormatException('This page image could not be read.');
-  final out = applyEdits(decoded, edits);
+  // A page that is only drawn on or signed stays as sharp as it was.
+  final out = edits.withMarks(const []).isNone
+      ? applyEdits(decoded, edits, maxSide: math.max(decoded.width, decoded.height))
+      : applyEdits(decoded, edits);
   // Marks are added to this picture, which is then compressed once more.
   final quality = edits.marks.isEmpty ? 90 : 97;
   return (bytes: img.encodeJpg(out, quality: quality), width: out.width, height: out.height);
@@ -295,13 +298,13 @@ class _PaperMap {
 
 // ------------------------------------------------------------ Capture modes
 
-/// A4 at 300 dpi, and an ID card on it at its real size (85.6 x 54 mm).
-const _a4 = (2480, 3508), _card = (1011, 638);
+/// A4 at 400 dpi, and an ID card on it at its real size (85.6 x 54 mm).
+const _a4 = (3307, 4677), _card = (1348, 850);
 
 /// Puts the front of a card, and the back below it, on one white A4 page.
 Uint8List composeCard(List<Uint8List> sides) {
   final page = img.Image(width: _a4.$1, height: _a4.$2)..clear(img.ColorRgb8(255, 255, 255));
-  var top = 620;
+  var top = 827;
   for (final side in sides) {
     final photo = img.decodeImage(uprightJpeg(side));
     if (photo == null) throw const FormatException('This picture could not be read.');
@@ -314,7 +317,7 @@ Uint8List composeCard(List<Uint8List> sides) {
       interpolation: scale < 1 ? img.Interpolation.average : img.Interpolation.cubic,
     );
     img.compositeImage(page, card, dstX: (page.width - card.width) ~/ 2, dstY: top, blend: img.BlendMode.direct);
-    top += card.height + 180;
+    top += card.height + 240;
   }
   return img.encodeJpg(page, quality: 95);
 }

@@ -120,6 +120,13 @@ void main() {
     expect(page.getPixel(page.width ~/ 2, page.height - 5).luminance, greaterThan(250));
   });
 
+  test('signing keeps a large page as sharp as it was', () {
+    final page = img.encodePng(img.Image(width: 3000, height: 40));
+    const signed = PageEdits(marks: [Mark(type: MarkType.text, color: 0xFF000000, size: 0.02, text: 'x')]);
+    expect(renderEdits(page, signed).width, 3000);
+    expect(renderEdits(page, signed.withFilter(PageFilter.grayscale)).width, maxEditedSide);
+  });
+
   test('a book is cut at its fold, or in the middle without a clear one', () {
     img.Image book(double? fold, {int w = 1000, int h = 700}) {
       final page = img.Image(width: w, height: h);

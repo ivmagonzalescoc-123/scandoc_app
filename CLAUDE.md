@@ -9,7 +9,7 @@ something is finished. How things work is in [README.md](README.md) and in `../s
 - The API is live at `https://scandoc-api-x4a4.onrender.com` (Render, database on TiDB Cloud). Every push to its `main`
   goes live and runs the migrations.
 - ScanDoc is a **beta, shared as an Android APK only**. It is not in any app store.
-- Newest APK: `build/app/outputs/flutter-apk/ScanDoc-beta.apk`, version 0.2.0+2, with test ads, signed with the debug key
+- Newest APK: `build/app/outputs/flutter-apk/ScanDoc-beta.apk`, version 0.2.2+4, with test ads, signed with the debug key
   of Ivan's PC.
 
 ## Decided
@@ -22,6 +22,8 @@ something is finished. How things work is in [README.md](README.md) and in `../s
 - Sign-up codes are sent from a Gmail account through the Gmail API. It is not "Continue with Google".
 - Phones are blocked by a device ID, because Android hides MAC addresses. People without an account are not tracked.
 - Moderators can see activity and block too. Revenue is for admins only.
+- **Editing is one page at a time, in full** (Ivan's wish, December 24, 2026): Edit never starts with selecting pages.
+  Selecting is for the view of all pages, by holding one.
 - No cloud sharing of PDFs. Files stay on the phone.
 
 ## Plan
@@ -35,7 +37,12 @@ The automated tests pass, but none of this has been tried on a phone yet:
 - [ ] Admin > Activity shows the sign-up with the time, IP address and phone, and doesn't mark the app as changed
 - [ ] Block and unblock a second phone
 - [ ] Existing accounts are asked to agree to the terms
-- [ ] Join chosen pages of two PDFs, draw and sign, ID card and QR modes, Magic color
+- [ ] ID card: one side, then front and back on one page. The colors should look like the real card (the scanner's own
+      enhancement is off for cards, because Ivan found it ugly)
+- [ ] Import a PDF and tap Sign at the top: choose a page, place the signature, save the PDF
+- [ ] Edit a document of several pages: the first page opens in full, swiping is smooth, pinching out shows all pages, a tap
+      opens one, holding selects several to delete together. Try "Apply to all" with a filter and with a signature
+- [ ] Join chosen pages of two PDFs, QR mode, Magic color
 - [ ] Watch a test ad to remove the watermark, and to sign
 
 ### 2. Own signing key, before many people install it (not decided yet: ask Ivan)

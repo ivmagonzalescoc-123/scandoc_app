@@ -7,6 +7,7 @@ import 'package:scandoc/config.dart';
 import 'package:scandoc/models.dart';
 import 'package:scandoc/screens/document_screen.dart';
 import 'package:scandoc/screens/home_screen.dart';
+import 'package:scandoc/screens/page_editor_screen.dart';
 import 'package:scandoc/services/ads.dart';
 import 'package:scandoc/services/api.dart';
 import 'package:scandoc/services/storage.dart';
@@ -51,37 +52,41 @@ void main() {
     expect(find.text('Remove watermark'), freeForAll ? findsNothing : findsOneWidget);
     expect(find.text('Download as pictures'), findsOneWidget);
 
-    await tester.tap(find.text('Edit'));
-    await tester.pump(const Duration(seconds: 1));
-    expect(find.byIcon(Icons.lock), freeForAll ? findsNothing : findsWidgets);
-    await tester.tap(find.text('1'));
-    await tester.pump();
-
-    // Rotating is free.
-    await tester.tap(find.text('Rotate'));
-    await tester.pump();
-    expect(store.byId('d')!.pages.single.rotation, 90);
-    expect(find.text('Premium feature'), findsNothing);
-
-    // Joining PDFs and cutting are not.
+    // Joining PDFs is for Premium.
     if (!freeForAll) {
+      // Clear of the bar at the bottom.
+      await tester.drag(find.byType(CustomScrollView), const Offset(0, -300));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Add pages'));
+      await tester.pumpAndSettle();
       await tester.tap(find.text('Add PDFs'));
       await tester.pumpAndSettle();
       expect(find.text('Premium feature'), findsOneWidget);
       await tester.tap(find.text('Not now'));
       await tester.pumpAndSettle();
     }
+
+    await tester.tap(find.text('Edit'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('All pages'));
+    await tester.pumpAndSettle();
+    await tester.longPress(find.bySemanticsLabel('Page 1'));
+    await tester.pumpAndSettle();
+    expect(find.byIcon(Icons.lock), freeForAll ? findsNothing : findsNWidgets(3));
+
+    // Rotating is free, cutting is not.
+    await tester.tap(find.text('Rotate'));
+    await tester.pump();
+    expect(store.byId('d')!.pages.single.rotation, 90);
+    expect(find.text('Premium feature'), findsNothing);
     await tester.tap(find.text('Cut'));
     await tester.pumpAndSettle();
     expect(find.text('Premium feature'), freeForAll ? findsNothing : findsOneWidget);
   });
 
   testWidgets('only the free filters work without Premium', (tester) async {
-    await pump(tester, const DocumentScreen(docId: 'd'));
-    await tester.tap(find.text('Edit'));
+    await pump(tester, const PageEditorScreen(docId: 'd', pageId: 'p', select: true));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('1'));
-    await tester.pump();
     await tester.tap(find.text('Filter'));
     await tester.pumpAndSettle();
     expect(find.descendant(of: find.byType(ListTile), matching: find.byIcon(Icons.lock)), findsNWidgets(4));

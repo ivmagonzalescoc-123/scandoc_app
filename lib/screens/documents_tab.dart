@@ -20,9 +20,9 @@ import 'document_screen.dart';
 import 'page_editor_screen.dart';
 
 /// Runs the scanner and reports problems. Returns image paths, or [] if cancelled.
-Future<List<String>> runScanner(BuildContext context, ScanMode mode) async {
+Future<List<String>> runScanner(BuildContext context, ScanMode mode, {bool enhance = true}) async {
   try {
-    return await scanDocuments(mode);
+    return await scanDocuments(mode, enhance: enhance);
   } on CameraDeniedException {
     if (context.mounted) {
       showMessage(
@@ -70,7 +70,7 @@ class _DocumentsTabState extends State<DocumentsTab> {
   void _start(CaptureMode mode) {
     void run() => switch (mode) {
           CaptureMode.code => _scanCode(),
-          CaptureMode.idCard => _capture(_scanCard, (store, sides) => store.createFromCard(sides)),
+          CaptureMode.idCard => _scanCard(),
           CaptureMode.book => _capture(
               () => runScanner(context, ScanMode.batch),
               (store, images) => store.createFromBook(images),
@@ -87,18 +87,48 @@ class _DocumentsTabState extends State<DocumentsTab> {
     mode.isFree ? run() : requirePremium(context, '${mode.label} scanning', run);
   }
 
-  /// The front, then the back if there is one.
-  Future<List<String>> _scanCard() async {
-    final front = await runScanner(context, ScanMode.single);
-    if (front.isEmpty || !mounted) return front;
-    final more = await confirm(
+  /// One side of a card, or the front and then the back. Always makes one page.
+  Future<void> _scanCard() async {
+    final both = await showGlassSheet<bool>(
       context,
-      title: 'Now turn the card over',
-      body: 'Both sides go on one page.',
-      action: 'Scan the back',
-      cancel: 'Front only',
+      title: 'Scan an ID card',
+      builder: (sheet) => [
+        for (final (title, note, both) in const [
+          ('One side', 'One scan, on one page', false),
+          ('Front and back', 'Two scans, together on one page', true),
+        ])
+          ListTile(
+            leading: _CardPage(both: both),
+            title: Text(title),
+            subtitle: Text(note),
+            onTap: () => Navigator.pop(sheet, both),
+          ),
+      ],
     );
-    return !more || !mounted ? front : [...front, ...await runScanner(context, ScanMode.single)];
+    if (both == null || !mounted) return;
+    await _capture(() => _cardSides(both), (store, sides) => store.createFromCard(sides));
+  }
+
+  Future<List<String>> _cardSides(bool both) async {
+    // A card should look like the real one.
+    final front = await runScanner(context, ScanMode.single, enhance: false);
+    var title = 'Front scanned';
+    while (both && front.isNotEmpty) {
+      if (!mounted) break;
+      final scan = await confirm(
+        context,
+        title: title,
+        body: 'Turn the card over, then scan the back. Both sides go on one page.',
+        action: 'Scan the back',
+        cancel: 'Use front only',
+        dismissible: false,
+      );
+      if (!scan || !mounted) break;
+      final back = await runScanner(context, ScanMode.single, enhance: false);
+      if (back.isNotEmpty) return [...front, ...back];
+      title = 'The back isn’t scanned yet';
+    }
+    return front;
   }
 
   Future<void> _scanCode() async {
@@ -302,7 +332,7 @@ class _DocumentsTabState extends State<DocumentsTab> {
                       children: [
                         SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2)),
                         SizedBox(width: 12),
-                        Text('Working on your scan…'),
+                        Expanded(child: Text('Working on your scan…')),
                       ],
                     ),
                   ),
@@ -473,6 +503,38 @@ class _BedButton extends StatelessWidget {
             ),
           ),
         ),
+      ),
+    );
+  }
+}
+
+/// A small page with one or both sides of a card on it.
+class _CardPage extends StatelessWidget {
+  const _CardPage({required this.both});
+
+  final bool both;
+
+  @override
+  Widget build(BuildContext context) {
+    final color = Theme.of(context).colorScheme.primary;
+    return Container(
+      width: 36,
+      height: 48,
+      padding: const EdgeInsets.only(top: 8),
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(5),
+        border: Border.all(color: color, width: 1.5),
+      ),
+      child: Column(
+        children: [
+          for (var i = 0; i < (both ? 2 : 1); i++)
+            Container(
+              width: 20,
+              height: 12,
+              margin: const EdgeInsets.only(bottom: 4),
+              decoration: BoxDecoration(color: color, borderRadius: BorderRadius.circular(2)),
+            ),
+        ],
       ),
     );
   }

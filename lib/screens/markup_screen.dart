@@ -22,9 +22,15 @@ const _markerNames = ['Yellow', 'Green', 'Pink', 'Blue'];
 /// Draw, highlight, type and sign on a page. Pops with its marks, or null if
 /// cancelled.
 class MarkupScreen extends StatefulWidget {
-  const MarkupScreen({super.key, required this.page});
+  const MarkupScreen({super.key, required this.page, this.sign = false, this.pageCount = 1});
 
   final ScanPage page;
+
+  /// Whether to start with adding a signature.
+  final bool sign;
+
+  /// How many pages get what is added here.
+  final int pageCount;
 
   @override
   State<MarkupScreen> createState() => _MarkupScreenState();
@@ -35,7 +41,7 @@ class _MarkupScreenState extends State<MarkupScreen> {
   final List<List<Mark>> _undo = [];
   late final Future<Uint8List> _image = context.read<DocumentsStore>().pageWithoutMarks(widget.page);
 
-  _Tool _tool = _Tool.pen;
+  late _Tool _tool = widget.sign ? _Tool.move : _Tool.pen;
   int _ink = _inks.first, _marker = _markers.first;
   double _thickness = 0.004;
   int? _selected;
@@ -49,6 +55,15 @@ class _MarkupScreenState extends State<MarkupScreen> {
   Offset? _down;
   Offset? _last;
   double _startSize = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    if (!widget.sign) return;
+    _image.then((_) {
+      if (mounted) _addSignature();
+    }, onError: (_) {}); // The page itself says that it could not be opened.
+  }
 
   bool get _changed => _undo.isNotEmpty;
 
@@ -285,7 +300,7 @@ class _MarkupScreenState extends State<MarkupScreen> {
             backgroundColor: Colors.black,
             appBar: AppBar(
               backgroundColor: Colors.black,
-              title: const Text('Draw and sign'),
+              title: Text(widget.pageCount == 1 ? 'Draw and sign' : 'Goes on all ${widget.pageCount} pages'),
               actions: [
                 IconButton(
                   onPressed: _changed ? _undoLast : null,
