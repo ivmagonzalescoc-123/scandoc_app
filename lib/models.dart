@@ -2,7 +2,17 @@ enum PageSizeKey { auto, a3, a4, a5, a6, b4, b5, letter, legal, tabloid, executi
 
 enum PaperOrientation { auto, portrait, landscape }
 
-enum PageFilter { original, enhance, vivid, lighten, grayscale, blackWhite }
+enum PageFilter {
+  original,
+  blackWhite,
+  enhance,
+  vivid,
+  lighten,
+  grayscale;
+
+  /// The other filters need Premium.
+  bool get isFree => this == original || this == blackWhite;
+}
 
 /// Changes made to a page. They are always applied to the original image, so
 /// they can be changed or undone at any time without losing quality.
@@ -117,6 +127,7 @@ class ScanDocument {
     required this.pages,
     this.pageSize = PageSizeKey.auto,
     this.orientation = PaperOrientation.auto,
+    this.watermarkRemoved = false,
   });
 
   final String id;
@@ -127,6 +138,9 @@ class ScanDocument {
   final PageSizeKey pageSize;
   final PaperOrientation orientation;
 
+  /// Someone on the Free plan watched an ad for this document.
+  final bool watermarkRemoved;
+
   ScanDocument copyWith({
     String? id,
     String? name,
@@ -134,6 +148,7 @@ class ScanDocument {
     List<ScanPage>? pages,
     PageSizeKey? pageSize,
     PaperOrientation? orientation,
+    bool? watermarkRemoved,
   }) =>
       ScanDocument(
         id: id ?? this.id,
@@ -143,6 +158,7 @@ class ScanDocument {
         pages: pages ?? this.pages,
         pageSize: pageSize ?? this.pageSize,
         orientation: orientation ?? this.orientation,
+        watermarkRemoved: watermarkRemoved ?? this.watermarkRemoved,
       );
 
   /// Same document with other pages, keeping its modified date.
@@ -154,6 +170,7 @@ class ScanDocument {
         pages: pages,
         pageSize: pageSize,
         orientation: orientation,
+        watermarkRemoved: watermarkRemoved,
       );
 
   Map<String, dynamic> toJson() => {
@@ -164,6 +181,7 @@ class ScanDocument {
         'pages': pages.map((p) => p.toJson()).toList(),
         'pageSize': pageSize.name,
         'orientation': orientation.name,
+        if (watermarkRemoved) 'watermarkRemoved': true,
       };
 
   factory ScanDocument.fromJson(Map<String, dynamic> j) => ScanDocument(
@@ -174,6 +192,7 @@ class ScanDocument {
         pages: (j['pages'] as List).map((p) => ScanPage.fromJson(p as Map<String, dynamic>)).toList(),
         pageSize: PageSizeKey.values.asNameMap()[j['pageSize']] ?? PageSizeKey.auto,
         orientation: PaperOrientation.values.asNameMap()[j['orientation']] ?? PaperOrientation.auto,
+        watermarkRemoved: j['watermarkRemoved'] as bool? ?? false,
       );
 }
 
@@ -185,6 +204,7 @@ class ApiUser {
     required this.email,
     required this.plan,
     this.role = 'user',
+    this.avatarVersion,
     this.period,
     this.expiresAt,
   });
@@ -195,6 +215,9 @@ class ApiUser {
 
   /// 'user', 'moderator' or 'admin'.
   final String role;
+
+  /// Changes with every new profile photo; null without one.
+  final String? avatarVersion;
 
   bool get isAdmin => role == 'admin';
 
@@ -224,6 +247,7 @@ class ApiUser {
       name: j['name'] as String,
       email: j['email'] as String,
       role: j['role'] as String? ?? 'user',
+      avatarVersion: j['avatar_version'] as String?,
       plan: m['plan'] as String,
       period: m['period'] as String?,
       expiresAt: expires == null ? null : DateTime.parse(expires),
@@ -235,6 +259,7 @@ class ApiUser {
         'name': name,
         'email': email,
         'role': role,
+        'avatar_version': avatarVersion,
         'membership': {
           'plan': plan,
           'period': period,

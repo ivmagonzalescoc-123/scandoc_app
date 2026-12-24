@@ -5,6 +5,7 @@ import 'package:provider/provider.dart';
 
 import '../../models.dart';
 import '../../state/membership_store.dart';
+import '../../widgets/glass.dart';
 import '../../widgets/common.dart';
 import 'admin_common.dart';
 import 'user_screen.dart';
@@ -45,7 +46,7 @@ class _UsersScreenState extends State<UsersScreen> {
   @override
   Widget build(BuildContext context) {
     final isAdmin = context.select<MembershipStore, bool>((m) => m.user?.isAdmin ?? false);
-    return Scaffold(
+    return AppScaffold(
       appBar: AppBar(title: const Text('Users')),
       floatingActionButton: isAdmin
           ? FloatingActionButton.extended(
@@ -62,7 +63,6 @@ class _UsersScreenState extends State<UsersScreen> {
               decoration: const InputDecoration(
                 prefixIcon: Icon(Icons.search),
                 hintText: 'Name or email',
-                border: OutlineInputBorder(),
               ),
               autocorrect: false,
               onChanged: _onSearch,
@@ -157,20 +157,20 @@ class _AddUserScreenState extends State<AddUserScreen> {
   }
 
   @override
-  Widget build(BuildContext context) => Scaffold(
+  Widget build(BuildContext context) => AppScaffold(
         appBar: AppBar(title: const Text('Add account')),
         body: ListView(
           padding: const EdgeInsets.all(16),
           children: [
             TextField(
               controller: _name,
-              decoration: const InputDecoration(labelText: 'Name', border: OutlineInputBorder()),
+              decoration: const InputDecoration(labelText: 'Name'),
               textCapitalization: TextCapitalization.words,
             ),
             const SizedBox(height: 12),
             TextField(
               controller: _email,
-              decoration: const InputDecoration(labelText: 'Email', border: OutlineInputBorder()),
+              decoration: const InputDecoration(labelText: 'Email'),
               keyboardType: TextInputType.emailAddress,
               autocorrect: false,
             ),
@@ -181,7 +181,6 @@ class _AddUserScreenState extends State<AddUserScreen> {
               decoration: const InputDecoration(
                 labelText: 'Password',
                 helperText: 'At least 8 characters. Give it to this person privately.',
-                border: OutlineInputBorder(),
               ),
             ),
             const SizedBox(height: 16),

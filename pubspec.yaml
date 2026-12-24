@@ -12,6 +12,7 @@ dependencies:
   flutter:
     sdk: flutter
   flutter_secure_storage: ^11.2.0
+  gal: ^3.0.2
   google_mlkit_text_recognition: ^1.0.3
   http: ^1.6.0
   image: ^4.13.1
@@ -21,6 +22,7 @@ dependencies:
   provider: ^6.1.5+1
   share_plus: ^13.3.1
   shared_preferences: ^2.5.6
+  unity_ads_plugin: ^0.7.0
   vector_math: ^2.4.4
 
 dev_dependencies:
@@ -31,3 +33,7 @@ flutter:
   uses-material-design: true
   assets:
     - assets/fonts/Roboto-Regular.ttf
+  fonts:
+    - family: Figtree
+      fonts:
+        - asset: assets/fonts/Figtree.ttf

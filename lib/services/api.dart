@@ -48,18 +48,35 @@ class Api {
     String path, {
     String? token,
     Map<String, dynamic>? body,
+    http.MultipartFile? file,
+    Duration timeout = _timeout,
+  }) async {
+    final res = await _send(method, path, token: token, body: body, file: file, timeout: timeout);
+    return res.statusCode == 204 ? null : jsonDecode(res.body);
+  }
+
+  /// Sends a request and turns every failure into an exception.
+  Future<http.Response> _send(
+    String method,
+    String path, {
+    String? token,
+    Map<String, dynamic>? body,
+    http.MultipartFile? file,
     Duration timeout = _timeout,
   }) async {
     if (kReleaseMode && !apiUrl.startsWith('https://')) {
       throw ApiException(0, 'This build has no secure server address. Rebuild it with --dart-define=API_URL=https://…');
     }
-    final request = http.Request(method, Uri.parse('$apiUrl$path'))
-      ..headers.addAll({
-        'Accept': 'application/json',
-        if (body != null) 'Content-Type': 'application/json',
-        if (token != null) 'Authorization': 'Bearer $token',
-      });
-    if (body != null) request.body = jsonEncode(body);
+    final url = Uri.parse('$apiUrl$path');
+    final http.BaseRequest request = file != null
+        ? (http.MultipartRequest(method, url)..files.add(file))
+        : http.Request(method, url);
+    request.headers.addAll({
+      'Accept': 'application/json',
+      if (body != null) 'Content-Type': 'application/json',
+      if (token != null) 'Authorization': 'Bearer $token',
+    });
+    if (body != null) (request as http.Request).body = jsonEncode(body);
 
     http.Response res;
     try {
@@ -72,14 +89,13 @@ class Api {
       throw NetworkException();
     }
 
-    if (res.statusCode == 204) return null;
-    dynamic data;
-    try {
-      data = jsonDecode(res.body);
-    } on FormatException {
-      data = null;
-    }
     if (res.statusCode >= 400) {
+      dynamic data;
+      try {
+        data = jsonDecode(res.body);
+      } on FormatException {
+        data = null;
+      }
       final errors = <String, List<String>>{};
       if (data is Map && data['errors'] is Map) {
         (data['errors'] as Map).forEach((k, v) => errors['$k'] = List<String>.from(v as List));
@@ -90,7 +106,7 @@ class Api {
           : 'Something went wrong. Please try again.';
       throw ApiException(res.statusCode, first ?? (data is Map ? data['message'] as String? : null) ?? fallback, errors);
     }
-    return data;
+    return res;
   }
 
   AuthResult _auth(dynamic data) =>
@@ -114,6 +130,20 @@ class Api {
 
   Future<ApiUser> updateName(String token, String name) async =>
       _user(await _request('PATCH', '/me', token: token, body: {'name': name}));
+
+  /// Also logs out every other device.
+  Future<void> changePassword(String token, String current, String password) =>
+      _request('PUT', '/me/password', token: token, body: {'current_password': current, 'password': password});
+
+  /// The profile photo, as a JPEG.
+  Future<Uint8List> avatar(String token) async => (await _send('GET', '/me/avatar', token: token)).bodyBytes;
+
+  Future<ApiUser> uploadAvatar(String token, Uint8List jpeg) async => _user(
+        await _request('POST', '/me/avatar',
+            token: token, file: http.MultipartFile.fromBytes('photo', jpeg, filename: 'photo.jpg')),
+      );
+
+  Future<ApiUser> removeAvatar(String token) async => _user(await _request('DELETE', '/me/avatar', token: token));
 
   Future<ApiUser> subscribe(String token, String period) async =>
       _user(await _request('POST', '/subscription', token: token, body: {'period': period}));

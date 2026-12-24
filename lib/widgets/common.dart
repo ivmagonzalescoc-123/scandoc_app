@@ -4,8 +4,11 @@ import 'package:provider/provider.dart';
 import '../screens/auth_screen.dart';
 import '../screens/upgrade_screen.dart';
 import '../state/membership_store.dart';
+import '../theme.dart';
 
-const premiumColor = Color(0xFFD97706);
+export '../theme.dart' show premiumText;
+
+const premiumColor = Brand.premium;
 
 class PremiumBadge extends StatelessWidget {
   const PremiumBadge({super.key, this.small = false});
@@ -16,25 +19,36 @@ class PremiumBadge extends StatelessWidget {
   Widget build(BuildContext context) {
     return Container(
       padding: EdgeInsets.symmetric(horizontal: small ? 6 : 8, vertical: small ? 2 : 3),
-      decoration: BoxDecoration(color: premiumColor, borderRadius: BorderRadius.circular(99)),
+      decoration: BoxDecoration(color: const Color(0xFFB45309), borderRadius: BorderRadius.circular(99)),
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
           Icon(Icons.workspace_premium, size: small ? 11 : 13, color: Colors.white),
           const SizedBox(width: 4),
           Text(
-            'PREMIUM',
+            'Premium',
             style: TextStyle(
               color: Colors.white,
-              fontSize: small ? 10 : 11,
+              fontSize: small ? 11 : 12,
               fontWeight: FontWeight.w700,
-              letterSpacing: 0.5,
             ),
           ),
         ],
       ),
     );
   }
+}
+
+/// A small mark on tools that need Premium.
+class PremiumLock extends StatelessWidget {
+  const PremiumLock({super.key});
+
+  @override
+  Widget build(BuildContext context) => Container(
+        padding: const EdgeInsets.all(3),
+        decoration: const BoxDecoration(color: Color(0xFFB45309), shape: BoxShape.circle),
+        child: const Icon(Icons.lock, size: 10, color: Colors.white, semanticLabel: 'Premium'),
+      );
 }
 
 class SectionTitle extends StatelessWidget {
@@ -45,16 +59,11 @@ class SectionTitle extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final style = Theme.of(context).textTheme.labelLarge?.copyWith(
-          color: Theme.of(context).colorScheme.onSurfaceVariant,
-          letterSpacing: 0.6,
-          fontWeight: FontWeight.w600,
-        );
     return Padding(
       padding: const EdgeInsets.only(bottom: 8),
       child: Row(
         children: [
-          Expanded(child: Text(text.toUpperCase(), style: style)),
+          Expanded(child: Text(text, style: Theme.of(context).textTheme.titleMedium)),
           ?trailing,
         ],
       ),
@@ -117,6 +126,54 @@ Future<String?> promptText(BuildContext context, {required String title, require
       ],
     ),
   ).whenComplete(controller.dispose);
+}
+
+/// A password box with a button to show what was typed.
+class PasswordField extends StatefulWidget {
+  const PasswordField({
+    super.key,
+    required this.controller,
+    required this.label,
+    this.helper,
+    this.error,
+    this.autofill,
+    this.onChanged,
+    this.onSubmitted,
+  });
+
+  final TextEditingController controller;
+  final String label;
+  final String? helper, error, autofill;
+  final ValueChanged<String>? onChanged;
+  final VoidCallback? onSubmitted;
+
+  @override
+  State<PasswordField> createState() => _PasswordFieldState();
+}
+
+class _PasswordFieldState extends State<PasswordField> {
+  bool _hidden = true;
+
+  @override
+  Widget build(BuildContext context) => TextField(
+        controller: widget.controller,
+        obscureText: _hidden,
+        autocorrect: false,
+        enableSuggestions: false,
+        autofillHints: widget.autofill == null ? null : [widget.autofill!],
+        decoration: InputDecoration(
+          labelText: widget.label,
+          helperText: widget.helper,
+          errorText: widget.error,
+          suffixIcon: IconButton(
+            onPressed: () => setState(() => _hidden = !_hidden),
+            icon: Icon(_hidden ? Icons.visibility_outlined : Icons.visibility_off_outlined),
+            tooltip: _hidden ? 'Show password' : 'Hide password',
+          ),
+        ),
+        onChanged: widget.onChanged,
+        onSubmitted: widget.onSubmitted == null ? null : (_) => widget.onSubmitted!(),
+      );
 }
 
 /// Shows a blocking progress dialog while [task] runs.

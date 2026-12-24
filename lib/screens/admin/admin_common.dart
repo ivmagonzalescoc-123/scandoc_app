@@ -76,7 +76,7 @@ class _AdminLoaderState<T> extends State<AdminLoader<T>> {
     return RefreshIndicator(
       onRefresh: _load,
       child: ListView(
-        padding: const EdgeInsets.all(16),
+        padding: EdgeInsets.fromLTRB(16, 16, 16, 24 + MediaQuery.paddingOf(context).bottom),
         physics: const AlwaysScrollableScrollPhysics(),
         children: [
           if (_error != null) LoadError(_error!, onRetry: _load),
@@ -159,10 +159,16 @@ class _PagedListViewState<T> extends State<PagedListView<T>> {
           return false;
         },
         child: ListView.builder(
+          padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
           physics: const AlwaysScrollableScrollPhysics(),
           itemCount: _items.length + 1,
           itemBuilder: (context, i) {
-            if (i < _items.length) return widget.itemBuilder(context, _items[i], _reload);
+            if (i < _items.length) {
+              return Padding(
+                padding: const EdgeInsets.only(bottom: 8),
+                child: Card(child: widget.itemBuilder(context, _items[i], _reload)),
+              );
+            }
             if (_error != null) return LoadError(_error!, onRetry: _items.isEmpty ? _reload : _next);
             if (_loading) {
               return const Padding(padding: EdgeInsets.all(24), child: Center(child: CircularProgressIndicator()));
@@ -194,7 +200,7 @@ class EventTile extends StatelessWidget {
     return ListTile(
       leading: Icon(
         event.action == 'ended' ? Icons.remove_circle_outline : Icons.workspace_premium,
-        color: event.action == 'ended' ? null : premiumColor,
+        color: event.action == 'ended' ? null : premiumText(context),
       ),
       title: Text(showUser ? event.userName : event.title),
       subtitle: Text(

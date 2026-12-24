@@ -4,6 +4,7 @@ import 'package:provider/provider.dart';
 import '../../models.dart';
 import '../../services/api.dart';
 import '../../state/membership_store.dart';
+import '../../widgets/glass.dart';
 import '../../widgets/common.dart';
 import 'admin_common.dart';
 
@@ -41,7 +42,7 @@ class UserScreen extends StatelessWidget {
     final isAdmin = context.select<MembershipStore, bool>((m) => m.user?.isAdmin ?? false);
     final loc = MaterialLocalizations.of(context);
 
-    return Scaffold(
+    return AppScaffold(
       appBar: AppBar(title: const Text('Account')),
       body: AdminLoader<({ManagedUser user, List<SubscriptionEvent> events})>(
         load: (api, token) => api.userDetails(token, userId),
@@ -55,7 +56,7 @@ class UserScreen extends StatelessWidget {
                   : '${periodLabel(account.period)} Premium until ${loc.formatMediumDate(account.expiresAt!.toLocal())}';
 
           return [
-            Text(account.name, style: Theme.of(context).textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.w700)),
+            Text(account.name, style: Theme.of(context).textTheme.headlineSmall),
             SelectableText(account.email),
             const SizedBox(height: 16),
             Card(
@@ -72,7 +73,7 @@ class UserScreen extends StatelessWidget {
             const SizedBox(height: 16),
             if (user.canManage) ...[
               FilledButton.icon(
-                style: FilledButton.styleFrom(backgroundColor: premiumColor),
+                style: FilledButton.styleFrom(backgroundColor: const Color(0xFFB45309)),
                 icon: const Icon(Icons.workspace_premium),
                 label: Text(account.isPremium ? 'Add time or make permanent' : 'Upgrade to Premium'),
                 onPressed: () async {

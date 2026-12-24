@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../models.dart';
+import '../../widgets/glass.dart';
 import '../../widgets/common.dart';
 import 'admin_common.dart';
 import 'user_screen.dart';
@@ -9,7 +10,7 @@ class SubscriptionsScreen extends StatelessWidget {
   const SubscriptionsScreen({super.key});
 
   @override
-  Widget build(BuildContext context) => Scaffold(
+  Widget build(BuildContext context) => AppScaffold(
         appBar: AppBar(title: const Text('Subscriptions')),
         body: PagedListView<SubscriptionEvent>(
           load: (api, token, page) => api.subscriptions(token, page: page),
@@ -29,7 +30,7 @@ class RevenueScreen extends StatelessWidget {
   const RevenueScreen({super.key});
 
   @override
-  Widget build(BuildContext context) => Scaffold(
+  Widget build(BuildContext context) => AppScaffold(
         appBar: AppBar(title: const Text('Revenue')),
         body: AdminLoader<Revenue>(
           load: (api, token) => api.revenue(token),
@@ -43,7 +44,7 @@ class RevenueScreen extends StatelessWidget {
                     const Text('Total'),
                     Text(
                       data.format(data.totalCents),
-                      style: Theme.of(context).textTheme.headlineMedium?.copyWith(fontWeight: FontWeight.w800),
+                      style: Theme.of(context).textTheme.headlineMedium,
                     ),
                     Text('${data.purchases} ${data.purchases == 1 ? 'purchase' : 'purchases'}'),
                   ],

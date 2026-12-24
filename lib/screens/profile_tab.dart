@@ -1,12 +1,19 @@
+import 'dart:typed_data';
+
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../config.dart';
 import '../models.dart';
+import '../services/api.dart';
+import '../services/scanner.dart';
 import '../state/documents_store.dart';
 import '../state/membership_store.dart';
+import '../theme.dart';
 import '../widgets/common.dart';
+import '../widgets/glass.dart';
 import 'auth_screen.dart';
+import 'password_screen.dart';
 
 class ProfileTab extends StatefulWidget {
   const ProfileTab({super.key});
@@ -28,11 +35,44 @@ class _ProfileTabState extends State<ProfileTab> {
     }
   }
 
+  Future<void> _editPhoto(bool hasPhoto) async {
+    final remove = !hasPhoto
+        ? false
+        : await showGlassSheet<bool>(
+            context,
+            title: 'Profile photo',
+            builder: (sheet) => [
+              ListTile(
+                leading: const Icon(Icons.photo_library_outlined),
+                title: const Text('Choose another photo'),
+                onTap: () => Navigator.pop(sheet, false),
+              ),
+              ListTile(
+                leading: const Icon(Icons.delete_outline),
+                title: const Text('Remove photo'),
+                onTap: () => Navigator.pop(sheet, true),
+              ),
+            ],
+          );
+    if (remove == null || !mounted) return;
+    final membership = context.read<MembershipStore>();
+    try {
+      final photo = remove ? null : await pickAvatar();
+      if ((photo == null && !remove) || !mounted) return;
+      await withProgress(context, 'Saving your photo…', () => membership.updateAvatar(photo));
+    } catch (e) {
+      if (mounted) {
+        showMessage(context, 'Could not save the photo',
+            e is NetworkException || e is ApiException ? '$e' : 'That picture could not be read. Try another one.');
+      }
+    }
+  }
+
   Future<void> _cancel() async {
     final ok = await confirm(
       context,
       title: 'Cancel Premium?',
-      body: 'Your documents stay on this device, but editing will be locked and new PDFs will include the watermark.',
+      body: 'Your documents stay on this device, but Premium tools will be locked and new PDFs will include the watermark.',
       action: 'Cancel Premium',
       cancel: 'Keep Premium',
       destructive: true,
@@ -79,20 +119,17 @@ class _ProfileTabState extends State<ProfileTab> {
         .join();
 
     final content = ListView(
-      padding: const EdgeInsets.all(16),
+      padding: EdgeInsets.fromLTRB(16, 16, 16, 24 + MediaQuery.paddingOf(context).bottom),
       children: [
-        Text('Profile', style: theme.textTheme.headlineMedium?.copyWith(fontWeight: FontWeight.w800)),
+        Text('Profile', style: theme.textTheme.headlineMedium),
         const SizedBox(height: 20),
         if (user != null) ...[
           Row(
             children: [
-              CircleAvatar(
-                radius: 32,
-                backgroundColor: premium ? premiumColor : theme.colorScheme.primary,
-                child: Text(
-                  initials.isEmpty ? '?' : initials,
-                  style: const TextStyle(color: Colors.white, fontSize: 22, fontWeight: FontWeight.w700),
-                ),
+              _Avatar(
+                photo: membership.avatar,
+                initials: initials.isEmpty ? '?' : initials,
+                onTap: () => _editPhoto(membership.avatar != null),
               ),
               const SizedBox(width: 16),
               Expanded(
@@ -101,8 +138,9 @@ class _ProfileTabState extends State<ProfileTab> {
                   children: [
                     Text(user.name, style: theme.textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w700)),
                     if (user.isStaff) Text(periodLabel(user.role), style: TextStyle(color: muted)),
-                    if (!freeForAll) const SizedBox(height: 4),
-                    if (!freeForAll)
+                    // Staff have every feature without a plan.
+                    if (premium || !membership.hasFullAccess) const SizedBox(height: 4),
+                    if (premium || !membership.hasFullAccess)
                       premium ? const PremiumBadge(small: true) : Text('Free plan', style: TextStyle(color: muted)),
                   ],
                 ),
@@ -116,14 +154,20 @@ class _ProfileTabState extends State<ProfileTab> {
               children: [
                 ListTile(
                   title: const Text('Name'),
-                  trailing: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [Text(user.name, style: TextStyle(color: muted)), const Icon(Icons.chevron_right)],
-                  ),
+                  subtitle: Text(user.name),
+                  trailing: const Icon(Icons.chevron_right),
                   onTap: () => _editName(user.name),
                 ),
                 const Divider(height: 1),
-                ListTile(title: const Text('Email'), trailing: Text(user.email, style: TextStyle(color: muted))),
+                ListTile(title: const Text('Email'), subtitle: Text(user.email)),
+                const Divider(height: 1),
+                ListTile(
+                  title: const Text('Change password'),
+                  trailing: const Icon(Icons.chevron_right),
+                  onTap: () => Navigator.of(context).push(
+                    MaterialPageRoute<void>(builder: (_) => const PasswordScreen()),
+                  ),
+                ),
               ],
             ),
           ),
@@ -148,8 +192,8 @@ class _ProfileTabState extends State<ProfileTab> {
                   Text(
                     freeForAll
                         ? 'Every feature is free and works without an account.'
-                        : 'No account needed to scan and save PDFs. Log in or sign up to upgrade to Premium. '
-                            'That step needs an internet connection, and Premium keeps working offline afterwards.',
+                        : 'You don’t need an account to scan, save and share. With one you can get Premium, which keeps '
+                            'working offline after you log in.',
                     style: TextStyle(color: muted, height: 1.4),
                   ),
                   const SizedBox(height: 16),
@@ -163,7 +207,7 @@ class _ProfileTabState extends State<ProfileTab> {
               ),
             ),
           ),
-        if (!freeForAll) ...[
+        if (premium || !membership.hasFullAccess) ...[
           const SizedBox(height: 24),
           const SectionTitle('Membership'),
           Card(
@@ -175,10 +219,10 @@ class _ProfileTabState extends State<ProfileTab> {
                     ? [
                         Row(
                           children: [
-                            const Icon(Icons.workspace_premium, color: premiumColor),
+                            Icon(Icons.workspace_premium, color: premiumText(context)),
                             const SizedBox(width: 8),
                             Text(
-                              'Premium · ${periodLabel(user!.period)}',
+                              '${periodLabel(user!.period)} Premium',
                               style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700),
                             ),
                           ],
@@ -208,14 +252,14 @@ class _ProfileTabState extends State<ProfileTab> {
                         Text('Free plan', style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700)),
                         const SizedBox(height: 6),
                         Text(
-                          'Scan and save PDFs with a small watermark. Upgrade to edit pages, import PDFs and export '
-                          'without the watermark.',
+                          'PDFs have a small watermark, which you can remove from a document by watching an ad. '
+                          'Premium adds every filter, reordering pages and joining PDFs into one.',
                           style: TextStyle(color: muted, height: 1.4),
                         ),
                         const SizedBox(height: 16),
                         FilledButton.icon(
                           onPressed: () => openUpgradeOrLogin(context),
-                          style: FilledButton.styleFrom(backgroundColor: premiumColor),
+                          style: FilledButton.styleFrom(backgroundColor: const Color(0xFFB45309)),
                           icon: const Icon(Icons.workspace_premium),
                           label: const Text('Upgrade to Premium'),
                         ),
@@ -256,6 +300,62 @@ class _ProfileTabState extends State<ProfileTab> {
   }
 }
 
+/// The profile photo, or the user's initials, with a button to change it.
+class _Avatar extends StatelessWidget {
+  const _Avatar({required this.photo, required this.initials, required this.onTap});
+
+  final Uint8List? photo;
+  final String initials;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Semantics(
+      button: true,
+      label: photo == null ? 'Add a profile photo' : 'Change profile photo',
+      excludeSemantics: true,
+      child: GestureDetector(
+        onTap: onTap,
+        child: SizedBox(
+          width: 84,
+          height: 84,
+          child: Stack(
+            children: [
+              Container(
+                width: 80,
+                height: 80,
+                clipBehavior: Clip.antiAlias,
+                decoration: const BoxDecoration(shape: BoxShape.circle, gradient: Brand.bed),
+                alignment: Alignment.center,
+                child: photo == null
+                    ? Text(
+                        initials,
+                        style: const TextStyle(color: Colors.white, fontSize: 28, fontWeight: FontWeight.w700),
+                      )
+                    : Image.memory(photo!, width: 80, height: 80, fit: BoxFit.cover, gaplessPlayback: true),
+              ),
+              Positioned(
+                right: 0,
+                bottom: 0,
+                child: Container(
+                  padding: const EdgeInsets.all(6),
+                  decoration: BoxDecoration(
+                    color: scheme.primary,
+                    shape: BoxShape.circle,
+                    border: Border.all(color: scheme.surface, width: 2),
+                  ),
+                  child: Icon(Icons.photo_camera, size: 15, color: scheme.onPrimary),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 class _Stat extends StatelessWidget {
   const _Stat(this.value, this.label);
 
@@ -270,7 +370,7 @@ class _Stat extends StatelessWidget {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text('$value', style: Theme.of(context).textTheme.headlineMedium?.copyWith(fontWeight: FontWeight.w800)),
+            Text('$value', style: Theme.of(context).textTheme.headlineMedium),
             Text(label, style: TextStyle(color: Theme.of(context).colorScheme.onSurfaceVariant)),
           ],
         ),

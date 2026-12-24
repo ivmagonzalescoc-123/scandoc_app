@@ -3,6 +3,7 @@ import 'dart:isolate';
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/services.dart';
+import 'package:gal/gal.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
 
@@ -30,11 +31,27 @@ Future<void> sharePdf(ScanDocument doc, Uint8List bytes) async {
   );
 }
 
+/// Saves pages as JPEG pictures in the phone's photo gallery. Returns false if
+/// the user refused access to it.
+Future<bool> saveImages(ScanDocument doc, List<ScanPage> pages, Storage storage) async {
+  if (!await Gal.requestPermission()) return false;
+  final base = _baseName(doc);
+  for (final page in pages) {
+    await Gal.putImageBytes(
+      await _jpeg(storage.resolve(page.file).path, page.rotation),
+      name: '$base ${doc.pages.indexOf(page) + 1}',
+    );
+  }
+  return true;
+}
+
+String _baseName(ScanDocument doc) => safeFileName(doc.name).replaceAll(RegExp(r'\.pdf$'), '');
+
 /// Shares every page as a JPEG picture.
 Future<void> shareImages(ScanDocument doc, Storage storage) async {
   final dir = Directory('${(await getTemporaryDirectory()).path}/exports');
   await dir.create(recursive: true);
-  final base = safeFileName(doc.name).replaceAll(RegExp(r'\.pdf$'), '');
+  final base = _baseName(doc);
   final files = <XFile>[];
   for (final (i, page) in doc.pages.indexed) {
     final bytes = await _jpeg(storage.resolve(page.file).path, page.rotation);

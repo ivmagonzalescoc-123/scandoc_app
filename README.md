@@ -5,23 +5,26 @@ Accounts and membership live in the Laravel API in `../scandoc-api`.
 
 ## Features
 
-**Test phase:** everything below is currently unlocked for everyone, with no watermark and no account
-(`freeForAll` in `lib/config.dart`). To see the Free and Premium plans, run with `--dart-define=FREE_FOR_ALL=false`.
+To unlock everything for everyone while testing, run with `--dart-define=FREE_FOR_ALL=true` (see `lib/config.dart`).
 
 | | Free | Premium |
 |---|:-:|:-:|
 | Single-page and batch scanning | ✓ | ✓ |
-| Automatic edge detection, perspective correction, drag-to-adjust corners | ✓ | ✓ |
+| Automatic edge detection, perspective correction, drag-to-adjust corners while scanning | ✓ | ✓ |
 | Import photos, with the paper found automatically | ✓ | ✓ |
-| Share pages as pictures, copy recognized text | ✓ | ✓ |
+| Crop, rotate and delete pages | ✓ | ✓ |
+| Filters | Original, B&W | also Enhance, Vivid, Lighten, Grayscale |
+| Download pages as pictures to the gallery, or share them; copy recognized text | ✓ | ✓ |
 | 13 paper sizes (A3 to A6, B4, B5, Letter, Legal, ID card…), portrait or landscape | ✓ | ✓ |
-| Save and share PDF | ✓ (small watermark at the bottom) | ✓ (no watermark) |
-| Searchable, copyable text in PDFs (OCR) | ✓ | ✓ |
-| Filters (Enhance, Vivid, Lighten, Grayscale, B&W), brightness, contrast, re-crop; one page or all | | ✓ |
-| Remove, reorder and rotate pages | | ✓ |
-| Cut selected pages into a new document | | ✓ |
-| Append more scans or pages from an existing PDF | | ✓ |
+| Save and share PDF, with searchable text (OCR) | ✓ (small watermark) | ✓ (no watermark) |
+| Remove the watermark from one document by watching an ad, no account needed | ✓ | not needed |
+| Brightness and contrast; one page or all | | ✓ |
+| Reorder pages, cut selected pages into a new document | | ✓ |
+| Import a PDF as a new document | ✓ | ✓ |
+| Join several PDFs and scans into one document | | ✓ |
 
+- Ads: [`unity_ads_plugin`](https://pub.dev/packages/unity_ads_plugin), rewarded ads only. An ad is loaded only when
+  someone chooses to watch one (`lib/services/ads.dart`). Unity shows its own privacy prompt where the law requires it.
 - Scanning: [`cunning_document_scanner`](https://pub.dev/packages/cunning_document_scanner), which uses ML Kit on
   Android and VisionKit on iOS. On Android the app must not declare the CAMERA
   permission (see `AndroidManifest.xml`); on iOS the plugin asks for it.
@@ -47,10 +50,12 @@ from the page images. The user is told when this happens.
 
 ## Offline first
 
-No account is needed to scan and save. The network is only used to sign up / log in, upgrade or cancel, rename the
-account, and quietly re-check the account when the app opens or comes back to the foreground (skipped offline).
+No account is needed to scan and save. The network is only used to sign up / log in, upgrade or cancel, change the
+name, photo or password, watch an ad, and quietly re-check the account when the app opens or comes back to the foreground (skipped offline).
 The account and its Premium end date are cached (token in the secure keychain/keystore), so Premium works offline
 until the paid period ends.
+
+Profile photos are cut to a 256 pixel JPEG (about 20 KB) on the phone before they are uploaded.
 
 ## Admins and moderators
 
@@ -90,7 +95,8 @@ flutter test
 ```
 lib/
   main.dart                    App start: loads documents and cached account, theme
-  config.dart                  API address
+  config.dart                  API address, Unity Ads IDs
+  theme.dart                   Colours, type and glass style
   models.dart                  ScanPage, ScanDocument, ApiUser
   services/
     scanner.dart               Native scanner + PDF import
@@ -99,20 +105,22 @@ lib/
     edge_detector.dart         Finds the paper in a photo
     layout.dart                Paper sizes and image placement (shared by preview and PDF)
     pdf_builder.dart           PDF writer and watermark
-    exporter.dart              Save / share
+    exporter.dart              Save / share PDFs and pictures
+    ads.dart                   Rewarded ads
     storage.dart               App storage for page images and the document list
     api.dart                   Client for the ScanDoc API
   state/
     documents_store.dart       Scan, append, cut, remove, rotate, reorder (saved to disk)
     membership_store.dart      Account session, offline cache, premium gating
-  screens/                     Documents, document editor, profile, login, upgrade
+  screens/                     Documents, document editor, profile, password, login, upgrade
   screens/admin/               Users, subscriptions, vouchers and revenue, for admins and moderators
-  widgets/                     Paper preview and shared bits
+  widgets/                     Glass surfaces and tab bar, document actions, paper preview
 ```
 
 ## Before release
 
-- **Everything is free** while `freeForAll` in `lib/config.dart` is true. Turn it off once payments work.
+- **Set up Unity Ads.** Put your Game IDs in `lib/config.dart` and check that the ad unit names match the dashboard. Debug
+  builds always show test ads; release builds show real ones, and offer no ads without a Game ID.
 - **Payment is mocked.** The API grants Premium on `POST /api/subscription` without charging, in local development
   only; in production it refuses. Add real in-app
   purchases (for example RevenueCat's `purchases_flutter`) and verify receipts on the server.

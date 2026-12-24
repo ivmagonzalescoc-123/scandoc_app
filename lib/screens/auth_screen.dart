@@ -5,6 +5,8 @@ import 'package:provider/provider.dart';
 
 import '../services/api.dart';
 import '../state/membership_store.dart';
+import '../widgets/common.dart';
+import '../widgets/glass.dart';
 import 'upgrade_screen.dart';
 
 /// Log in or sign up. Needs internet; everything else in the app works offline.
@@ -81,14 +83,13 @@ class _AuthScreenState extends State<AuthScreen> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    return Scaffold(
+    return AppScaffold(
       appBar: AppBar(title: const Text('Account')),
       body: ListView(
         padding: const EdgeInsets.all(16),
         children: [
           Text(
-            'You can scan and save PDFs without an account. Log in to upgrade to Premium and unlock everything. '
-            'This step needs an internet connection.',
+            'You can scan and save without an account. Log in to get Premium and use it on all your devices.',
             style: TextStyle(color: theme.colorScheme.onSurfaceVariant, height: 1.4),
           ),
           const SizedBox(height: 16),
@@ -110,7 +111,7 @@ class _AuthScreenState extends State<AuthScreen> {
                 if (_signup) ...[
                   TextField(
                     controller: _name,
-                    decoration: const InputDecoration(labelText: 'Name', border: OutlineInputBorder()),
+                    decoration: const InputDecoration(labelText: 'Name'),
                     textCapitalization: TextCapitalization.words,
                     autofillHints: const [AutofillHints.name],
                     onChanged: (_) => setState(() {}),
@@ -119,24 +120,20 @@ class _AuthScreenState extends State<AuthScreen> {
                 ],
                 TextField(
                   controller: _email,
-                  decoration: const InputDecoration(labelText: 'Email', border: OutlineInputBorder()),
+                  decoration: const InputDecoration(labelText: 'Email'),
                   keyboardType: TextInputType.emailAddress,
                   autocorrect: false,
                   autofillHints: const [AutofillHints.email],
                   onChanged: (_) => setState(() {}),
                 ),
                 const SizedBox(height: 12),
-                TextField(
+                PasswordField(
                   controller: _password,
-                  obscureText: true,
-                  decoration: InputDecoration(
-                    labelText: 'Password',
-                    helperText: _signup ? 'At least 8 characters' : null,
-                    border: const OutlineInputBorder(),
-                  ),
-                  autofillHints: [_signup ? AutofillHints.newPassword : AutofillHints.password],
+                  label: 'Password',
+                  helper: _signup ? 'At least 8 characters' : null,
+                  autofill: _signup ? AutofillHints.newPassword : AutofillHints.password,
                   onChanged: (_) => setState(() {}),
-                  onSubmitted: (_) => _submit(),
+                  onSubmitted: _submit,
                 ),
               ],
             ),

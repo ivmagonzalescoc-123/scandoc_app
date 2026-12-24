@@ -10,6 +10,16 @@
 	<string>ScanDoc</string>
 	<key>NSCameraUsageDescription</key>
 	<string>ScanDoc uses the camera to scan your documents.</string>
+	<key>NSPhotoLibraryAddUsageDescription</key>
+	<string>ScanDoc saves scanned pages to your photos when you ask it to.</string>
+	<key>SKAdNetworkItems</key>
+	<array>
+		<!-- Unity Ads -->
+		<dict>
+			<key>SKAdNetworkIdentifier</key>
+			<string>4dzt52r2t5.skadnetwork</string>
+		</dict>
+	</array>
 	<key>CFBundleExecutable</key>
 	<string>$(EXECUTABLE_NAME)</string>
 	<key>CFBundleIdentifier</key>

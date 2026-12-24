@@ -1,8 +1,11 @@
 import 'dart:io';
+import 'dart:math' as math;
 import 'dart:typed_data';
+import 'dart:ui' as ui;
 
 import 'package:cunning_document_scanner/cunning_document_scanner.dart';
 import 'package:file_picker/file_picker.dart';
+import 'package:image/image.dart' as img;
 import 'package:printing/printing.dart';
 
 enum ScanMode { single, batch }
@@ -40,16 +43,54 @@ Future<List<String>> pickPhotos() async {
   return [for (final f in picked) ?f.path];
 }
 
-/// Lets the user pick a PDF and renders each of its pages to a PNG image,
+/// Lets the user pick one photo for their profile. Returns a small square JPEG,
+/// about 20 KB, or null if the user cancelled.
+Future<Uint8List?> pickAvatar() async {
+  final picked = await FilePicker.pickFile(type: FileType.image);
+  return picked == null ? null : squarePhoto(await picked.readAsBytes());
+}
+
+/// Cuts out the middle of a photo as a [size] pixel square.
+Future<Uint8List> squarePhoto(Uint8List photo, {int size = 256}) async {
+  // The phone's own decoder also reads HEIC and turns sideways photos upright.
+  final codec = await ui.instantiateImageCodec(photo);
+  final source = (await codec.getNextFrame()).image;
+  final side = math.min(source.width, source.height).toDouble();
+  final recorder = ui.PictureRecorder();
+  ui.Canvas(recorder)
+    ..drawColor(const ui.Color(0xFFFFFFFF), ui.BlendMode.src)
+    ..drawImageRect(
+      source,
+      ui.Rect.fromLTWH((source.width - side) / 2, (source.height - side) / 2, side, side),
+      ui.Rect.fromLTWH(0, 0, size.toDouble(), size.toDouble()),
+      ui.Paint()..filterQuality = ui.FilterQuality.medium,
+    );
+  final small = await recorder.endRecording().toImage(size, size);
+  final pixels = (await small.toByteData())!;
+  source.dispose();
+  small.dispose();
+  codec.dispose();
+  return img.encodeJpg(
+    img.Image.fromBytes(width: size, height: size, bytes: pixels.buffer, numChannels: 4),
+    quality: 85,
+  );
+}
+
+/// Lets the user pick a PDF, or [several], and renders each page to a PNG image,
 /// so imported pages can be previewed, rotated and reordered like scans.
 /// Returns null if the user cancelled.
-Future<List<Uint8List>?> pickAndRenderPdf() async {
-  final picked = await FilePicker.pickFile(type: FileType.custom, allowedExtensions: ['pdf']);
-  if (picked == null) return null;
-  final bytes = await picked.readAsBytes();
+Future<List<Uint8List>?> pickAndRenderPdf({bool several = false}) async {
+  const extensions = ['pdf'];
+  final picked = several
+      ? await FilePicker.pickFiles(type: FileType.custom, allowedExtensions: extensions)
+      : [?await FilePicker.pickFile(type: FileType.custom, allowedExtensions: extensions)];
+  if (picked.isEmpty) return null;
 
   // 150 dpi keeps text sharp when printed while keeping files reasonable.
-  return [await for (final raster in Printing.raster(bytes, dpi: 150)) await raster.toPng()];
+  return [
+    for (final file in picked)
+      await for (final raster in Printing.raster(await file.readAsBytes(), dpi: 150)) await raster.toPng(),
+  ];
 }
 
 /// Removes the scanner's temporary files after pages are copied into storage.

@@ -1,0 +1,200 @@
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:provider/provider.dart';
+
+import '../models.dart';
+import '../services/ads.dart';
+import '../services/exporter.dart';
+import '../services/storage.dart';
+import '../state/documents_store.dart';
+import '../state/membership_store.dart';
+import 'common.dart';
+import 'glass.dart';
+
+// What can be done with a whole document, from its own screen or the list.
+
+String countPages(int n) => '$n ${n == 1 ? 'page' : 'pages'}';
+
+void _snack(BuildContext context, String text) =>
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
+
+/// Free exports have a watermark, unless an ad was watched for this document.
+bool hasWatermark(MembershipStore membership, ScanDocument doc) => !membership.hasFullAccess && !doc.watermarkRemoved;
+
+Future<void> exportPdf(BuildContext context, ScanDocument doc, {required bool share}) async {
+  final storage = context.read<DocumentsStore>().storage;
+  final watermark = hasWatermark(context.read<MembershipStore>(), doc);
+  try {
+    final bytes = await withProgress(context, 'Building PDF…', () => createPdf(doc, storage, watermark: watermark));
+    if (share) {
+      await sharePdf(doc, bytes);
+    } else if (await savePdf(doc, bytes) && context.mounted) {
+      _snack(context, 'Saved ${safeFileName(doc.name)}');
+    }
+  } catch (e) {
+    if (context.mounted) showMessage(context, 'Could not export PDF', '$e');
+  }
+}
+
+/// Saves [pages], or the whole document, to the phone's photo gallery.
+Future<void> downloadImages(BuildContext context, ScanDocument doc, [List<ScanPage>? pages]) async {
+  final chosen = pages ?? doc.pages;
+  final storage = context.read<DocumentsStore>().storage;
+  try {
+    final saved = await withProgress(
+      context,
+      'Saving ${countPages(chosen.length)} as ${chosen.length == 1 ? 'a picture' : 'pictures'}…',
+      () => saveImages(doc, chosen, storage),
+    );
+    if (!context.mounted) return;
+    if (saved) {
+      _snack(context, chosen.length == 1 ? 'Picture saved to your gallery' : '${chosen.length} pictures saved to your gallery');
+    } else {
+      showMessage(context, 'Photo access needed', 'Allow ScanDoc to add photos in your phone’s Settings, then try again.');
+    }
+  } catch (e) {
+    if (context.mounted) showMessage(context, 'Could not save the pictures', '$e');
+  }
+}
+
+Future<void> sharePictures(BuildContext context, ScanDocument doc) async {
+  final storage = context.read<DocumentsStore>().storage;
+  try {
+    await withProgress(context, 'Preparing pictures…', () => shareImages(doc, storage));
+  } catch (e) {
+    if (context.mounted) showMessage(context, 'Could not share pictures', '$e');
+  }
+}
+
+Future<void> showDocumentText(BuildContext context, ScanDocument doc) async {
+  final storage = context.read<DocumentsStore>().storage;
+  try {
+    final text = await withProgress(context, 'Reading text…', () => documentText(doc, storage));
+    if (!context.mounted) return;
+    if (text.isEmpty) return showMessage(context, 'No text found', 'ScanDoc could not read any text on these pages.');
+    final copy = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Text in this document'),
+        content: SingleChildScrollView(child: SelectableText(text)),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Close')),
+          TextButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Copy all')),
+        ],
+      ),
+    );
+    if (copy != true) return;
+    await Clipboard.setData(ClipboardData(text: text));
+    if (context.mounted) _snack(context, 'Text copied');
+  } catch (e) {
+    if (context.mounted) showMessage(context, 'Could not read the text', '$e');
+  }
+}
+
+Future<void> renameDocument(BuildContext context, ScanDocument doc) async {
+  final store = context.read<DocumentsStore>();
+  final name = await promptText(context, title: 'Rename document', initial: doc.name);
+  if (name != null) await store.rename(doc.id, name);
+}
+
+/// Asks first. Returns whether the document was deleted.
+Future<bool> deleteDocument(BuildContext context, ScanDocument doc) async {
+  final store = context.read<DocumentsStore>();
+  final ok = await confirm(
+    context,
+    title: 'Delete document?',
+    body: '"${doc.name}" will be removed from this device.',
+    action: 'Delete',
+    destructive: true,
+  );
+  if (ok) await store.deleteDocument(doc.id);
+  return ok;
+}
+
+/// Offers the two ways to get this document without the watermark.
+Future<void> offerCleanPdf(BuildContext context, ScanDocument doc) async {
+  final watch = await showGlassSheet<bool>(
+    context,
+    title: 'Remove the watermark',
+    builder: (sheet) => [
+      if (RewardedAds.offered)
+        ListTile(
+          leading: const Icon(Icons.play_circle_outline),
+          title: const Text('Watch a short ad'),
+          subtitle: const Text('Once, for this document. No account needed.'),
+          onTap: () => Navigator.pop(sheet, true),
+        ),
+      ListTile(
+        leading: Icon(Icons.workspace_premium, color: premiumText(sheet)),
+        title: const Text('Get Premium'),
+        subtitle: const Text('No watermark or ads on any document, plus every editing tool.'),
+        onTap: () => Navigator.pop(sheet, false),
+      ),
+    ],
+  );
+  if (watch == null || !context.mounted) return;
+  if (!watch) return openUpgradeOrLogin(context);
+
+  final store = context.read<DocumentsStore>();
+  try {
+    final earned = await withProgress(context, 'Loading the ad…', RewardedAds.watch);
+    if (earned) await store.removeWatermark(doc.id);
+    if (!context.mounted) return;
+    _snack(context, earned ? 'Watermark removed from this document' : 'Watch the ad to the end to remove the watermark');
+  } catch (e) {
+    if (context.mounted) showMessage(context, 'The ad could not be shown', '$e');
+  }
+}
+
+/// Everything that can be done with a document in the list.
+Future<void> showDocumentMenu(BuildContext context, ScanDocument doc) async {
+  Future<void> delete(BuildContext context, ScanDocument doc) => deleteDocument(context, doc);
+  final hasPages = doc.pages.isNotEmpty;
+  final error = Theme.of(context).colorScheme.error;
+  final action = await showGlassSheet<Future<void> Function(BuildContext, ScanDocument)>(
+    context,
+    title: doc.name,
+    builder: (sheet) => [
+      if (hasPages) ...[
+        ListTile(
+          leading: const Icon(Icons.picture_as_pdf_outlined),
+          title: const Text('Save PDF'),
+          onTap: () => Navigator.pop(sheet, (BuildContext c, ScanDocument d) => exportPdf(c, d, share: false)),
+        ),
+        ListTile(
+          leading: const Icon(Icons.ios_share),
+          title: const Text('Share PDF'),
+          onTap: () => Navigator.pop(sheet, (BuildContext c, ScanDocument d) => exportPdf(c, d, share: true)),
+        ),
+        ListTile(
+          leading: const Icon(Icons.image_outlined),
+          title: const Text('Download as pictures'),
+          subtitle: const Text('Saved to your photo gallery'),
+          onTap: () => Navigator.pop(sheet, (BuildContext c, ScanDocument d) => downloadImages(c, d)),
+        ),
+        ListTile(
+          leading: const Icon(Icons.photo_library_outlined),
+          title: const Text('Share as pictures'),
+          onTap: () => Navigator.pop(sheet, sharePictures),
+        ),
+        ListTile(
+          leading: const Icon(Icons.text_snippet_outlined),
+          title: const Text('Copy text'),
+          onTap: () => Navigator.pop(sheet, showDocumentText),
+        ),
+        const Divider(),
+      ],
+      ListTile(
+        leading: const Icon(Icons.edit_outlined),
+        title: const Text('Rename'),
+        onTap: () => Navigator.pop(sheet, renameDocument),
+      ),
+      ListTile(
+        leading: Icon(Icons.delete_outline, color: error),
+        title: Text('Delete', style: TextStyle(color: error)),
+        onTap: () => Navigator.pop(sheet, delete),
+      ),
+    ],
+  );
+  if (action != null && context.mounted) await action(context, doc);
+}

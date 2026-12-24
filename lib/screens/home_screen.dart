@@ -4,6 +4,7 @@ import 'package:provider/provider.dart';
 import '../state/documents_store.dart';
 import '../state/membership_store.dart';
 import '../widgets/common.dart';
+import '../widgets/glass.dart';
 import 'admin/admin_tab.dart';
 import 'documents_tab.dart';
 import 'profile_tab.dart';
@@ -38,7 +39,8 @@ class _HomeScreenState extends State<HomeScreen> {
     final isStaff = context.select<MembershipStore, bool>((m) => m.isStaff);
     // The Admin tab disappears if the role is taken away while it is open.
     final tab = isStaff || _tab < 2 ? _tab : 0;
-    return Scaffold(
+    return AppScaffold(
+      extendBody: true,
       body: IndexedStack(
         index: tab,
         children: [
@@ -48,26 +50,14 @@ class _HomeScreenState extends State<HomeScreen> {
           if (isStaff) tab == 2 ? const AdminTab() : const SizedBox(),
         ],
       ),
-      bottomNavigationBar: NavigationBar(
-        selectedIndex: tab,
-        onDestinationSelected: (i) => setState(() => _tab = i),
-        destinations: [
-          const NavigationDestination(
-            icon: Icon(Icons.description_outlined),
-            selectedIcon: Icon(Icons.description),
-            label: 'Documents',
-          ),
-          const NavigationDestination(
-            icon: Icon(Icons.account_circle_outlined),
-            selectedIcon: Icon(Icons.account_circle),
-            label: 'Profile',
-          ),
+      bottomNavigationBar: GlassNavBar(
+        index: tab,
+        onSelected: (i) => setState(() => _tab = i),
+        items: [
+          (icon: Icons.description_outlined, selectedIcon: Icons.description, label: 'Documents'),
+          (icon: Icons.account_circle_outlined, selectedIcon: Icons.account_circle, label: 'Profile'),
           if (isStaff)
-            const NavigationDestination(
-              icon: Icon(Icons.admin_panel_settings_outlined),
-              selectedIcon: Icon(Icons.admin_panel_settings),
-              label: 'Admin',
-            ),
+            (icon: Icons.admin_panel_settings_outlined, selectedIcon: Icons.admin_panel_settings, label: 'Admin'),
         ],
       ),
     );

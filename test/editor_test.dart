@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:image/image.dart' as img;
 import 'package:provider/provider.dart';
+import 'package:scandoc/config.dart';
 import 'package:scandoc/models.dart';
 import 'package:scandoc/screens/crop_screen.dart';
 import 'package:scandoc/screens/document_screen.dart';
@@ -18,12 +19,15 @@ void main() {
   late Directory root;
   late DocumentsStore store;
 
-  Future<void> pump(WidgetTester tester, Widget screen) async {
+  Future<void> pump(WidgetTester tester, Widget screen, {bool premium = true}) async {
     tester.view.physicalSize = const Size(1080, 2400);
     tester.view.devicePixelRatio = 3;
     addTearDown(tester.view.reset);
     SharedPreferences.setMockInitialValues({});
     final prefs = await SharedPreferences.getInstance();
+    final user = !premium
+        ? null
+        : ApiUser(id: 1, name: 'Ana', email: 'ana@example.com', plan: 'premium', period: 'permanent');
     await tester.runAsync(() async {
       root = await Directory.systemTemp.createTemp('scandoc_editor');
       final storage = Storage(root);
@@ -45,7 +49,7 @@ void main() {
     await tester.pumpWidget(MultiProvider(
       providers: [
         ChangeNotifierProvider.value(value: store),
-        ChangeNotifierProvider(create: (_) => MembershipStore(Api(), prefs, null, null, null)),
+        ChangeNotifierProvider(create: (_) => MembershipStore(Api(), prefs, null, user, null)),
       ],
       child: MaterialApp(home: screen),
     ));
@@ -87,8 +91,32 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('dragging a corner crops the page', (tester) async {
-    await pump(tester, const PageEditorScreen(docId: 'd'));
+  testWidgets('rotate, delete and black and white are free, other filters ask for Premium', (tester) async {
+    await pump(tester, const PageEditorScreen(docId: 'd'), premium: false);
+    await tester.tap(find.text('Right'));
+    await tester.pump();
+    expect(pages()[0].rotation, 90);
+    await tester.tap(find.text('B&W'));
+    await until(tester, () => pages()[0].edits.filter == PageFilter.blackWhite);
+    await until(tester, () => find.text('Working…').evaluate().isEmpty);
+
+    for (final tool in ['Enhance', 'Adjust']) {
+      await tester.tap(find.text(tool));
+      await tester.pump(const Duration(seconds: 1));
+      expect(find.text('Premium feature'), findsOneWidget, reason: tool);
+      await tester.tap(find.text('Not now'));
+      await tester.pump(const Duration(seconds: 1));
+    }
+    expect(pages()[0].edits.filter, PageFilter.blackWhite);
+
+    await tester.tap(find.text('Delete'));
+    await tester.pump(const Duration(seconds: 1));
+    await tester.tap(find.text('Delete').last);
+    await until(tester, () => pages().length == 2);
+  }, skip: freeForAll);
+
+  testWidgets('dragging a corner crops the page, also without Premium', (tester) async {
+    await pump(tester, const PageEditorScreen(docId: 'd'), premium: false);
     await tester.tap(find.text('Crop'));
     await tester.pump();
     await tester.pump(const Duration(seconds: 1));

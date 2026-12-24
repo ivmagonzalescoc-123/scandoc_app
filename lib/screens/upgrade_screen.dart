@@ -3,7 +3,9 @@ import 'package:provider/provider.dart';
 
 import '../models.dart';
 import '../state/membership_store.dart';
+import '../theme.dart';
 import '../widgets/common.dart';
+import '../widgets/glass.dart';
 import 'auth_screen.dart';
 
 /// Placeholder prices. With real in-app purchases, read prices from the store
@@ -15,14 +17,17 @@ const _plans = [
 
 const _features = [
   ('Single and batch scanning', true),
-  ('Automatic edge detection and crop', true),
-  ('Paper size and margins', true),
-  ('Save and share PDFs', true),
-  ('Searchable text in PDFs', true),
-  ('PDFs without watermark', false),
-  ('Remove, reorder and rotate pages', false),
-  ('Cut pages into a new document', false),
-  ('Append scans and import PDFs', false),
+  ('Automatic edge detection', true),
+  ('Crop, rotate and delete pages', true),
+  ('Black and white filter', true),
+  ('Import a PDF', true),
+  ('Download and share as pictures', true),
+  ('PDFs with searchable text', true),
+  ('No watermark, without ads', false),
+  ('Enhance, Vivid, Lighten and Grayscale', false),
+  ('Brightness and contrast', false),
+  ('Reorder pages, cut into a new document', false),
+  ('Join several PDFs and scans into one', false),
 ];
 
 class UpgradeScreen extends StatefulWidget {
@@ -45,7 +50,7 @@ class _UpgradeScreenState extends State<UpgradeScreen> {
         context: context,
         builder: (ctx) => AlertDialog(
           title: const Text('Welcome to Premium'),
-          content: const Text('Editing is unlocked and your PDFs no longer have a watermark.'),
+          content: const Text('Every tool is unlocked and your PDFs no longer have a watermark.'),
           actions: [TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('OK'))],
         ),
       );
@@ -64,27 +69,19 @@ class _UpgradeScreenState extends State<UpgradeScreen> {
     final theme = Theme.of(context);
     final muted = theme.colorScheme.onSurfaceVariant;
 
-    return Scaffold(
+    return AppScaffold(
       appBar: AppBar(title: const Text('ScanDoc Premium')),
       body: ListView(
         padding: const EdgeInsets.all(16),
         children: [
           const SizedBox(height: 8),
-          const CircleAvatar(
-            radius: 34,
-            backgroundColor: premiumColor,
-            child: Icon(Icons.workspace_premium, size: 36, color: Colors.white),
-          ),
-          const SizedBox(height: 12),
           Text(
             'Do more with your scans',
-            textAlign: TextAlign.center,
-            style: theme.textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.w800),
+            style: theme.textTheme.headlineMedium,
           ),
           const SizedBox(height: 6),
           Text(
-            'Edit pages and export clean PDFs without the watermark.',
-            textAlign: TextAlign.center,
+            'Every filter and editing tool, and clean PDFs without watching ads.',
             style: TextStyle(color: muted),
           ),
           const SizedBox(height: 20),
@@ -95,11 +92,11 @@ class _UpgradeScreenState extends State<UpgradeScreen> {
                 children: [
                   Row(
                     children: [
-                      Expanded(child: Text('FEATURE', style: TextStyle(fontSize: 12, color: muted))),
-                      SizedBox(width: 64, child: Text('FREE', textAlign: TextAlign.center, style: TextStyle(fontSize: 12, color: muted))),
-                      const SizedBox(
+                      Expanded(child: Text('What you get', style: TextStyle(fontSize: 13, color: muted))),
+                      SizedBox(width: 64, child: Text('Free', textAlign: TextAlign.center, style: TextStyle(fontSize: 13, color: muted))),
+                      SizedBox(
                         width: 64,
-                        child: Text('PREMIUM', textAlign: TextAlign.center, style: TextStyle(fontSize: 12, color: premiumColor)),
+                        child: Text('Premium', textAlign: TextAlign.center, style: TextStyle(fontSize: 13, color: premiumText(context))),
                       ),
                     ],
                   ),
@@ -112,9 +109,9 @@ class _UpgradeScreenState extends State<UpgradeScreen> {
                           width: 64,
                           child: free
                               ? Icon(Icons.check_circle, size: 18, color: theme.colorScheme.primary)
-                              : Text('—', textAlign: TextAlign.center, style: TextStyle(color: muted)),
+                              : Icon(Icons.remove, size: 18, color: muted, semanticLabel: 'Not included'),
                         ),
-                        const SizedBox(width: 64, child: Icon(Icons.check_circle, size: 18, color: premiumColor)),
+                        SizedBox(width: 64, child: Icon(Icons.check_circle, size: 18, color: premiumText(context))),
                       ],
                     ),
                   ],
@@ -154,7 +151,7 @@ class _UpgradeScreenState extends State<UpgradeScreen> {
                       child: Container(
                         padding: const EdgeInsets.all(16),
                         decoration: BoxDecoration(
-                          color: theme.colorScheme.surfaceContainerLow,
+                          color: GlassStyle.of(context).fill,
                           borderRadius: BorderRadius.circular(18),
                           border: Border.all(
                             color: _choice == p.id ? premiumColor : theme.colorScheme.outlineVariant,
@@ -173,7 +170,7 @@ class _UpgradeScreenState extends State<UpgradeScreen> {
                               style: TextStyle(
                                 fontSize: 13,
                                 fontWeight: FontWeight.w600,
-                                color: _choice == p.id ? premiumColor : muted,
+                                color: _choice == p.id ? premiumText(context) : muted,
                               ),
                             ),
                           ],
@@ -188,7 +185,7 @@ class _UpgradeScreenState extends State<UpgradeScreen> {
             if (user != null) ...[
               FilledButton.icon(
                 onPressed: _busy ? null : _subscribe,
-                style: FilledButton.styleFrom(backgroundColor: premiumColor),
+                style: FilledButton.styleFrom(backgroundColor: const Color(0xFFB45309)),
                 icon: _busy
                     ? const SizedBox(
                         width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
@@ -213,7 +210,7 @@ class _UpgradeScreenState extends State<UpgradeScreen> {
                     builder: (_) => const AuthScreen(thenUpgrade: true),
                   ),
                 ),
-                style: FilledButton.styleFrom(backgroundColor: premiumColor),
+                style: FilledButton.styleFrom(backgroundColor: const Color(0xFFB45309)),
                 icon: const Icon(Icons.workspace_premium),
                 label: const Text('Log in or sign up to upgrade'),
               ),

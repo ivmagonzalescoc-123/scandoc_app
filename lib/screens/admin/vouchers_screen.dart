@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../../models.dart';
+import '../../widgets/glass.dart';
 import 'admin_common.dart';
 
 class VouchersScreen extends StatefulWidget {
@@ -38,7 +39,7 @@ class _VouchersScreenState extends State<VouchersScreen> {
   }
 
   @override
-  Widget build(BuildContext context) => Scaffold(
+  Widget build(BuildContext context) => AppScaffold(
         appBar: AppBar(title: const Text('Vouchers')),
         floatingActionButton: FloatingActionButton.extended(
           onPressed: _create,

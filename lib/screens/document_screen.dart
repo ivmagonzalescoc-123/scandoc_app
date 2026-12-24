@@ -1,15 +1,15 @@
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 
 import '../models.dart';
-import '../services/exporter.dart';
 import '../services/layout.dart';
 import '../services/scanner.dart';
-import '../services/storage.dart';
 import '../state/documents_store.dart';
 import '../state/membership_store.dart';
+import '../theme.dart';
 import '../widgets/common.dart';
+import '../widgets/document_actions.dart';
+import '../widgets/glass.dart';
 import '../widgets/paper_preview.dart';
 import 'documents_tab.dart';
 import 'page_editor_screen.dart';
@@ -26,6 +26,7 @@ class DocumentScreen extends StatefulWidget {
 class _DocumentScreenState extends State<DocumentScreen> {
   static const _columns = 3;
   static const _gap = 12.0;
+  static const _barHeight = 150.0;
 
   bool _editing = false;
   final Set<String> _selected = {};
@@ -34,43 +35,10 @@ class _DocumentScreenState extends State<DocumentScreen> {
 
   DocumentsStore get _store => context.read<DocumentsStore>();
 
-  void _toggleEdit() {
-    if (_editing) {
-      setState(() {
-        _editing = false;
+  void _toggleEdit() => setState(() {
+        _editing = !_editing;
         _selected.clear();
       });
-    } else {
-      requirePremium(context, 'Editing pages', () => setState(() => _editing = true));
-    }
-  }
-
-  Future<void> _rename(ScanDocument doc) async {
-    final name = await promptText(context, title: 'Rename document', initial: doc.name);
-    if (name != null) await _store.rename(doc.id, name);
-  }
-
-  Future<void> _export(ScanDocument doc, {required bool share}) async {
-    final storage = _store.storage;
-    final watermark = !context.read<MembershipStore>().hasFullAccess;
-    try {
-      final bytes = await withProgress(
-        context,
-        'Building PDF…',
-        () => createPdf(doc, storage, watermark: watermark),
-      );
-      if (share) {
-        await sharePdf(doc, bytes);
-      } else {
-        final saved = await savePdf(doc, bytes);
-        if (saved && mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Saved ${safeFileName(doc.name)}')));
-        }
-      }
-    } catch (e) {
-      if (mounted) showMessage(context, 'Could not export PDF', '$e');
-    }
-  }
 
   Future<void> _deletePages(ScanDocument doc, Set<String> ids) async {
     final all = ids.length == doc.pages.length;
@@ -122,23 +90,17 @@ class _DocumentScreenState extends State<DocumentScreen> {
     return '$name · $size$turned';
   }
 
-  Future<void> _choosePaper(ScanDocument doc) => showModalBottomSheet<void>(
-        context: context,
-        isScrollControlled: true,
-        showDragHandle: true,
-        builder: (sheet) => DraggableScrollableSheet(
-          expand: false,
-          initialChildSize: 0.7,
-          maxChildSize: 0.9,
-          builder: (_, scroll) => Consumer<DocumentsStore>(
+  Future<void> _choosePaper(ScanDocument doc) => showGlassSheet<void>(
+        context,
+        title: 'Paper size',
+        builder: (_) => [
+          Consumer<DocumentsStore>(
             builder: (_, store, _) {
               final now = store.byId(doc.id) ?? doc;
-              return ListView(
-                controller: scroll,
-                padding: const EdgeInsets.only(bottom: 24),
+              return Column(
                 children: [
                   Padding(
-                    padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+                    padding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
                     child: SegmentedButton<PaperOrientation>(
                       segments: const [
                         ButtonSegment(value: PaperOrientation.auto, label: Text('Auto')),
@@ -163,65 +125,33 @@ class _DocumentScreenState extends State<DocumentScreen> {
               );
             },
           ),
-        ),
+        ],
       );
 
   Future<void> _filterPages(ScanDocument doc, Set<String> ids) async {
-    final filter = await showModalBottomSheet<PageFilter>(
-      context: context,
-      showDragHandle: true,
-      isScrollControlled: true,
-      builder: (sheet) => SafeArea(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            for (final f in PageFilter.values)
-              ListTile(title: Text(filterLabels[f]!), onTap: () => Navigator.pop(sheet, f)),
-          ],
-        ),
-      ),
+    final fullAccess = context.read<MembershipStore>().hasFullAccess;
+    final filter = await showGlassSheet<PageFilter>(
+      context,
+      title: 'Filter ${countPages(ids.length)}',
+      builder: (sheet) => [
+        for (final f in PageFilter.values)
+          ListTile(
+            title: Text(filterLabels[f]!),
+            trailing: fullAccess || f.isFree ? null : const PremiumLock(),
+            onTap: () => Navigator.pop(sheet, f),
+          ),
+      ],
     );
     if (filter == null || !mounted) return;
+    if (!filter.isFree && !fullAccess) return requirePremium(context, 'The ${filterLabels[filter]} filter', () {});
     try {
       await withProgress(
         context,
-        'Applying ${filterLabels[filter]} to ${ids.length} ${ids.length == 1 ? 'page' : 'pages'}…',
+        'Applying ${filterLabels[filter]} to ${countPages(ids.length)}…',
         () => _store.editPages(doc.id, ids, (p) => p.edits.withFilter(filter)),
       );
     } catch (e) {
       if (mounted) showMessage(context, 'Could not apply the filter', '$e');
-    }
-  }
-
-  Future<void> _shareImages(ScanDocument doc) async {
-    try {
-      await withProgress(context, 'Preparing pictures…', () => shareImages(doc, _store.storage));
-    } catch (e) {
-      if (mounted) showMessage(context, 'Could not share pictures', '$e');
-    }
-  }
-
-  Future<void> _showText(ScanDocument doc) async {
-    try {
-      final text = await withProgress(context, 'Reading text…', () => documentText(doc, _store.storage));
-      if (!mounted) return;
-      if (text.isEmpty) return showMessage(context, 'No text found', 'ScanDoc could not read any text on these pages.');
-      final copy = await showDialog<bool>(
-        context: context,
-        builder: (ctx) => AlertDialog(
-          title: const Text('Text in this document'),
-          content: SingleChildScrollView(child: SelectableText(text)),
-          actions: [
-            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Close')),
-            TextButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Copy all')),
-          ],
-        ),
-      );
-      if (copy != true) return;
-      await Clipboard.setData(ClipboardData(text: text));
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Text copied')));
-    } catch (e) {
-      if (mounted) showMessage(context, 'Could not read the text', '$e');
     }
   }
 
@@ -240,7 +170,7 @@ class _DocumentScreenState extends State<DocumentScreen> {
 
   Future<void> _importPdf(ScanDocument doc) async {
     try {
-      final pages = await pickAndRenderPdf();
+      final pages = await pickAndRenderPdf(several: true);
       if (pages == null || !mounted) return;
       await withProgress(context, 'Adding ${pages.length} pages…', () => _store.appendRenderedPages(doc.id, pages));
       if (mounted) {
@@ -257,66 +187,65 @@ class _DocumentScreenState extends State<DocumentScreen> {
   }
 
   Future<void> _deleteDocument(ScanDocument doc) async {
-    final ok = await confirm(
-      context,
-      title: 'Delete document?',
-      body: '"${doc.name}" will be removed from this device.',
-      action: 'Delete',
-      destructive: true,
-    );
-    if (!ok || !mounted) return;
-    Navigator.of(context).pop();
-    await _store.deleteDocument(doc.id);
+    final navigator = Navigator.of(context);
+    if (await deleteDocument(context, doc)) navigator.pop();
   }
 
   @override
   Widget build(BuildContext context) {
     final doc = context.watch<DocumentsStore>().byId(widget.docId);
-    final fullAccess = context.watch<MembershipStore>().hasFullAccess;
+    final membership = context.watch<MembershipStore>();
+    final fullAccess = membership.hasFullAccess;
     final theme = Theme.of(context);
 
     if (doc == null) {
-      return Scaffold(appBar: AppBar(), body: const Center(child: Text('This document no longer exists.')));
+      return AppScaffold(appBar: AppBar(), body: const Center(child: Text('This document no longer exists.')));
     }
+
+    final watermark = hasWatermark(membership, doc);
 
     // Derived from current pages, so ids of deleted or cut pages drop out on their own.
     final selectedIds = {for (final p in doc.pages) if (_selected.contains(p.id)) p.id};
     final hasSelection = selectedIds.isNotEmpty;
     final focused = doc.pages.where((p) => p.id == _focusedId).firstOrNull ?? doc.pages.firstOrNull;
+    void Function()? tool(String feature, VoidCallback action) =>
+        hasSelection ? () => _premium(feature, action) : null;
     final screen = MediaQuery.sizeOf(context);
     final thumbWidth = (screen.width - 32 - _gap * (_columns - 1)) / _columns;
 
-    return Scaffold(
+    return AppScaffold(
       appBar: AppBar(
-        title: Text(doc.name, overflow: TextOverflow.ellipsis),
+        title: _editing ? const Text('Edit pages') : null,
         actions: [
-          TextButton.icon(
-            onPressed: _toggleEdit,
-            icon: !fullAccess && !_editing ? const Icon(Icons.lock, size: 16, color: premiumColor) : const SizedBox(),
-            label: Text(_editing ? 'Done' : 'Edit'),
-          ),
-          if (!_editing && doc.pages.isNotEmpty)
-            PopupMenuButton<Future<void> Function(ScanDocument)>(
-              tooltip: 'More',
-              onSelected: (action) => action(doc),
-              itemBuilder: (_) => [
-                PopupMenuItem(value: _shareImages, child: const Text('Share as pictures')),
-                PopupMenuItem(value: _showText, child: const Text('Copy text')),
-              ],
-            ),
+          if (_editing)
+            TextButton(onPressed: _toggleEdit, child: const Text('Done'))
+          else ...[
+            TextButton(onPressed: _toggleEdit, child: const Text('Edit')),
+            if (doc.pages.isNotEmpty)
+              PopupMenuButton<Future<void> Function(BuildContext, ScanDocument)>(
+                tooltip: 'More',
+                onSelected: (action) => action(context, doc),
+                itemBuilder: (_) => const [
+                  PopupMenuItem(value: sharePictures, child: Text('Share as pictures')),
+                  PopupMenuItem(value: showDocumentText, child: Text('Copy text')),
+                ],
+              ),
+          ],
         ],
       ),
       body: ListView(
-        padding: const EdgeInsets.all(16),
+        // Room to scroll clear of the bar that floats over the page.
+        padding: EdgeInsets.fromLTRB(16, 8, 16, 24 + _barHeight),
         children: [
           InkWell(
-            onTap: () => _rename(doc),
+            borderRadius: BorderRadius.circular(8),
+            onTap: () => renameDocument(context, doc),
             child: Row(
               children: [
                 Flexible(
                   child: Text(
                     doc.name,
-                    style: theme.textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.w800),
+                    style: theme.textTheme.headlineSmall,
                   ),
                 ),
                 const SizedBox(width: 8),
@@ -325,7 +254,7 @@ class _DocumentScreenState extends State<DocumentScreen> {
             ),
           ),
           Text(
-            '${doc.pages.length} ${doc.pages.length == 1 ? 'page' : 'pages'}',
+            countPages(doc.pages.length),
             style: TextStyle(color: theme.colorScheme.onSurfaceVariant),
           ),
           const SizedBox(height: 16),
@@ -335,21 +264,22 @@ class _DocumentScreenState extends State<DocumentScreen> {
             Container(
               padding: const EdgeInsets.symmetric(vertical: 24),
               decoration: BoxDecoration(
-                color: theme.colorScheme.surfaceContainerHighest,
-                borderRadius: BorderRadius.circular(18),
+                gradient: Brand.bed,
+                borderRadius: BorderRadius.circular(28),
+                boxShadow: const [BoxShadow(color: Color(0x330A6C96), blurRadius: 24, offset: Offset(0, 10))],
               ),
               alignment: Alignment.center,
               child: GestureDetector(
                 onTap: () => _openPage(focused),
                 onLongPress: () => _openPage(focused),
                 child: PaperPreview(
-                page: focused,
-                pageSize: doc.pageSize,
-                orientation: doc.orientation,
-                width: screen.width - 32 - 48,
-                maxHeight: (screen.height * 0.45).clamp(200, 440),
-                showWatermark: !fullAccess,
-              ),
+                  page: focused,
+                  pageSize: doc.pageSize,
+                  orientation: doc.orientation,
+                  width: screen.width - 32 - 48,
+                  maxHeight: (screen.height * 0.45).clamp(200, 440),
+                  showWatermark: watermark,
+                ),
               ),
             ),
             const SizedBox(height: 8),
@@ -420,19 +350,19 @@ class _DocumentScreenState extends State<DocumentScreen> {
               children: [
                 Expanded(
                   child: OutlinedButton.icon(
-                    onPressed: _adding ? null : () => _appendScan(doc),
+                    onPressed: _adding ? null : () => _premium('Adding pages', () => _appendScan(doc)),
                     icon: _adding
                         ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
                         : const Icon(Icons.add),
-                    label: const Text('Scan pages'),
+                    label: _locked('Scan pages', fullAccess),
                   ),
                 ),
                 const SizedBox(width: 8),
                 Expanded(
                   child: OutlinedButton.icon(
-                    onPressed: () => _importPdf(doc),
+                    onPressed: () => _premium('Joining PDFs into one', () => _importPdf(doc)),
                     icon: const Icon(Icons.picture_as_pdf),
-                    label: const Text('Import PDF'),
+                    label: _locked('Add PDFs', fullAccess),
                   ),
                 ),
               ],
@@ -450,75 +380,89 @@ class _DocumentScreenState extends State<DocumentScreen> {
           ],
         ],
       ),
+      extendBody: true,
       bottomNavigationBar: SafeArea(
-        child: Container(
-          padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
-          decoration: BoxDecoration(
-            color: theme.colorScheme.surfaceContainerLow,
-            border: Border(top: BorderSide(color: theme.colorScheme.outlineVariant)),
-          ),
-          child: _editing
-              ? Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceAround,
-                  children: [
-                    _Tool(Icons.auto_fix_high, 'Filter', hasSelection ? () => _filterPages(doc, selectedIds) : null),
-                    _Tool(Icons.rotate_right, 'Rotate',
-                        hasSelection ? () => _store.rotatePages(doc.id, selectedIds) : null),
-                    _Tool(Icons.chevron_left, 'Earlier',
-                        hasSelection ? () => _store.movePages(doc.id, selectedIds, -1) : null),
-                    _Tool(Icons.chevron_right, 'Later',
-                        hasSelection ? () => _store.movePages(doc.id, selectedIds, 1) : null),
-                    _Tool(Icons.content_cut, 'Cut', hasSelection ? () => _cutPages(doc, selectedIds) : null),
-                    _Tool(Icons.delete_outline, 'Delete',
-                        hasSelection ? () => _deletePages(doc, selectedIds) : null,
-                        danger: true),
-                  ],
-                )
-              : Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Row(
+        minimum: const EdgeInsets.fromLTRB(12, 0, 12, 12),
+        child: Glass(
+          child: Padding(
+            padding: const EdgeInsets.all(12),
+            child: _editing
+                ? Row(
                       children: [
-                        Expanded(
-                          child: FilledButton.icon(
-                            onPressed: doc.pages.isEmpty ? null : () => _export(doc, share: false),
-                            icon: const Icon(Icons.download),
-                            label: const Text('Save PDF'),
+                      _Tool(Icons.auto_fix_high, 'Filter', hasSelection ? () => _filterPages(doc, selectedIds) : null),
+                      _Tool(Icons.rotate_right, 'Rotate',
+                          hasSelection ? () => _store.rotatePages(doc.id, selectedIds) : null),
+                      _Tool(Icons.chevron_left, 'Earlier',
+                          tool('Moving pages', () => _store.movePages(doc.id, selectedIds, -1)),
+                          locked: !fullAccess),
+                      _Tool(Icons.chevron_right, 'Later',
+                          tool('Moving pages', () => _store.movePages(doc.id, selectedIds, 1)),
+                          locked: !fullAccess),
+                      _Tool(Icons.content_cut, 'Cut', tool('Cutting pages', () => _cutPages(doc, selectedIds)),
+                          locked: !fullAccess),
+                      _Tool(Icons.delete_outline, 'Delete',
+                          hasSelection ? () => _deletePages(doc, selectedIds) : null,
+                          danger: true),
+                    ],
+                  )
+                : Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Row(
+                        children: [
+                          Expanded(
+                            child: FilledButton.icon(
+                              onPressed: doc.pages.isEmpty ? null : () => exportPdf(context, doc, share: false),
+                              icon: const Icon(Icons.download),
+                              label: const Text('Save PDF'),
+                            ),
                           ),
-                        ),
-                        const SizedBox(width: 8),
-                        Expanded(
-                          child: OutlinedButton.icon(
-                            onPressed: doc.pages.isEmpty ? null : () => _export(doc, share: true),
-                            icon: const Icon(Icons.share),
-                            label: const Text('Share'),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: OutlinedButton.icon(
+                              onPressed: doc.pages.isEmpty ? null : () => exportPdf(context, doc, share: true),
+                              icon: const Icon(Icons.share),
+                              label: const Text('Share'),
+                            ),
                           ),
-                        ),
-                      ],
-                    ),
-                    if (!fullAccess)
-                      TextButton(
-                        onPressed: () => openUpgradeOrLogin(context),
-                        child: Text.rich(
-                          TextSpan(
-                            text: 'Free plan PDFs have a small watermark at the bottom. ',
-                            style: TextStyle(fontSize: 12, color: theme.colorScheme.onSurfaceVariant),
-                            children: const [
-                              TextSpan(
-                                text: 'Remove it',
-                                style: TextStyle(color: premiumColor, fontWeight: FontWeight.w600),
-                              ),
-                            ],
-                          ),
-                          textAlign: TextAlign.center,
-                        ),
+                        ],
                       ),
-                  ],
-                ),
+                      if (doc.pages.isNotEmpty)
+                        Row(
+                          children: [
+                            Expanded(
+                              child: TextButton(
+                                onPressed: () => downloadImages(context, doc),
+                                child: const Text('Download as pictures', textAlign: TextAlign.center),
+                              ),
+                            ),
+                            if (watermark)
+                              Expanded(
+                                child: TextButton(
+                                  onPressed: () => offerCleanPdf(context, doc),
+                                  style: TextButton.styleFrom(foregroundColor: premiumText(context)),
+                                  child: const Text('Remove watermark', textAlign: TextAlign.center),
+                                ),
+                              ),
+                          ],
+                        ),
+                    ],
+                  ),
+          ),
         ),
       ),
     );
   }
+
+  void _premium(String feature, VoidCallback action) => requirePremium(context, feature, action);
+
+  Widget _locked(String label, bool fullAccess) => Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Flexible(child: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis)),
+          if (!fullAccess) ...[const SizedBox(width: 6), const PremiumLock()],
+        ],
+      );
 }
 
 class _PageThumb extends StatelessWidget {
@@ -595,12 +539,13 @@ class _PageThumb extends StatelessWidget {
 }
 
 class _Tool extends StatelessWidget {
-  const _Tool(this.icon, this.label, this.onPressed, {this.danger = false});
+  const _Tool(this.icon, this.label, this.onPressed, {this.danger = false, this.locked = false});
 
   final IconData icon;
   final String label;
   final VoidCallback? onPressed;
   final bool danger;
+  final bool locked;
 
   @override
   Widget build(BuildContext context) {
@@ -610,19 +555,30 @@ class _Tool extends StatelessWidget {
         : danger
             ? scheme.error
             : scheme.onSurface;
-    return InkWell(
+    return Expanded(
+      child: InkWell(
       onTap: onPressed,
-      borderRadius: BorderRadius.circular(8),
+      borderRadius: BorderRadius.circular(12),
       child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+        padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 6),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(icon, color: color),
-            const SizedBox(height: 2),
-            Text(label, style: TextStyle(fontSize: 11, color: color)),
+            Stack(
+              clipBehavior: Clip.none,
+              children: [
+                Icon(icon, color: color),
+                if (locked) const Positioned(top: -5, right: -8, child: PremiumLock()),
+              ],
+            ),
+            const SizedBox(height: 4),
+            FittedBox(
+              fit: BoxFit.scaleDown,
+              child: Text(label, style: TextStyle(fontSize: 12, color: color)),
+            ),
           ],
         ),
+      ),
       ),
     );
   }

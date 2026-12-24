@@ -194,6 +194,9 @@ class DocumentsStore extends ChangeNotifier {
   Future<void> setLayout(String docId, {PageSizeKey? pageSize, PaperOrientation? orientation}) =>
       _update(docId, (d) => d.copyWith(pageSize: pageSize, orientation: orientation));
 
+  /// Takes the watermark off this document for good.
+  Future<void> removeWatermark(String docId) => _update(docId, (d) => d.copyWith(watermarkRemoved: true));
+
   Future<void> deleteDocument(String docId) async {
     final doc = byId(docId);
     await _commit(_docs.where((d) => d.id != docId).toList());

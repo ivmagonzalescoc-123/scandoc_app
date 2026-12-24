@@ -5,6 +5,7 @@ import 'package:provider/provider.dart';
 
 import '../models.dart';
 import '../state/documents_store.dart';
+import '../theme.dart';
 
 /// The chosen corners, or null corners for the whole image.
 typedef CropResult = ({List<double>? corners});
@@ -105,10 +106,7 @@ class _CropScreenState extends State<CropScreen> {
   Widget build(BuildContext context) {
     final size = _size;
     return Theme(
-      data: ThemeData(
-        colorScheme: ColorScheme.fromSeed(seedColor: const Color(0xFF2563EB), brightness: Brightness.dark),
-        useMaterial3: true,
-      ),
+      data: darkTheme,
       child: Scaffold(
         backgroundColor: Colors.black,
         appBar: AppBar(
@@ -209,7 +207,7 @@ class _CropPainter extends CustomPainter {
       Path.combine(PathOperation.difference, Path()..addRect(Offset.zero & size), area),
       Paint()..color = const Color(0x99000000),
     );
-    final color = valid ? const Color(0xFF5B8CFF) : const Color(0xFFEF4444);
+    final color = valid ? Brand.beam : const Color(0xFFEF4444);
     canvas.drawPath(
       area,
       Paint()

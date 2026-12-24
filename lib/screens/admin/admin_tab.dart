@@ -36,13 +36,13 @@ class AdminTab extends StatelessWidget {
               );
 
           return [
-            Text('Admin', style: theme.textTheme.headlineMedium?.copyWith(fontWeight: FontWeight.w800)),
+            Text('Admin', style: theme.textTheme.headlineMedium),
             const SizedBox(height: 4),
             Text('Signed in as ${user.role}', style: TextStyle(color: theme.colorScheme.onSurfaceVariant)),
             const SizedBox(height: 20),
             Row(
               children: [
-                Expanded(child: _Count(data.users, 'Users')),
+                Expanded(child: _Count(data.users, data.users == 1 ? 'Account' : 'Accounts')),
                 const SizedBox(width: 12),
                 Expanded(child: _Count(data.newThisWeek, 'New this week')),
               ],
@@ -87,7 +87,7 @@ class _Count extends StatelessWidget {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text('$value', style: Theme.of(context).textTheme.headlineMedium?.copyWith(fontWeight: FontWeight.w800)),
+              Text('$value', style: Theme.of(context).textTheme.headlineMedium),
               Text(label, style: TextStyle(color: Theme.of(context).colorScheme.onSurfaceVariant)),
             ],
           ),

@@ -4,7 +4,10 @@
          own permission. Declaring it here without asking the user for it makes
          Android block the fallback with a SecurityException. -->
     <uses-permission android:name="android.permission.INTERNET"/>
+    <!-- Saving pictures to the gallery on Android 10 and older. -->
+    <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="29"/>
     <application
+        android:requestLegacyExternalStorage="true"
         android:label="ScanDoc"
         android:name="${applicationName}"
         android:icon="@mipmap/ic_launcher">

@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
@@ -6,7 +8,9 @@ import '../models.dart';
 import '../services/scanner.dart';
 import '../state/documents_store.dart';
 import '../state/membership_store.dart';
+import '../theme.dart';
 import '../widgets/common.dart';
+import '../widgets/document_actions.dart';
 import '../widgets/paper_preview.dart';
 import 'document_screen.dart';
 import 'page_editor_screen.dart';
@@ -97,17 +101,6 @@ class _DocumentsTabState extends State<DocumentsTab> {
     if (edit) navigator.push(MaterialPageRoute<void>(builder: (_) => PageEditorScreen(docId: doc.id)));
   }
 
-  Future<void> _confirmDelete(ScanDocument doc) async {
-    final ok = await confirm(
-      context,
-      title: 'Delete document?',
-      body: '"${doc.name}" will be removed from this device.',
-      action: 'Delete',
-      destructive: true,
-    );
-    if (ok && mounted) await context.read<DocumentsStore>().deleteDocument(doc.id);
-  }
-
   @override
   Widget build(BuildContext context) {
     final docs = context.watch<DocumentsStore>().documents;
@@ -127,7 +120,7 @@ class _DocumentsTabState extends State<DocumentsTab> {
                     Expanded(
                       child: Text(
                         'ScanDoc',
-                        style: theme.textTheme.headlineMedium?.copyWith(fontWeight: FontWeight.w800),
+                        style: theme.textTheme.headlineMedium,
                       ),
                     ),
                     if (membership.isPremium && !freeForAll)
@@ -135,35 +128,15 @@ class _DocumentsTabState extends State<DocumentsTab> {
                     else if (!membership.hasFullAccess)
                       TextButton(
                         onPressed: () => openUpgradeOrLogin(context),
-                        style: TextButton.styleFrom(foregroundColor: premiumColor),
+                        style: TextButton.styleFrom(foregroundColor: premiumText(context)),
                         child: const Text('Upgrade', style: TextStyle(fontWeight: FontWeight.w700)),
                       ),
                   ],
                 ),
                 const SizedBox(height: 16),
-                Row(
-                  children: [
-                    Expanded(
-                      child: _ScanCard(
-                        icon: Icons.document_scanner,
-                        title: 'Single scan',
-                        subtitle: 'One page',
-                        primary: true,
-                        enabled: !_busy,
-                        onTap: () => _scan(ScanMode.single),
-                      ),
-                    ),
-                    const SizedBox(width: 16),
-                    Expanded(
-                      child: _ScanCard(
-                        icon: Icons.library_add,
-                        title: 'Batch scan',
-                        subtitle: 'Many pages',
-                        enabled: !_busy,
-                        onTap: () => _scan(ScanMode.batch),
-                      ),
-                    ),
-                  ],
+                _ScanBed(
+                  onSingle: _busy ? null : () => _scan(ScanMode.single),
+                  onBatch: _busy ? null : () => _scan(ScanMode.batch),
                 ),
                 const SizedBox(height: 12),
                 Row(
@@ -178,7 +151,7 @@ class _DocumentsTabState extends State<DocumentsTab> {
                     const SizedBox(width: 16),
                     Expanded(
                       child: OutlinedButton.icon(
-                        onPressed: _busy ? null : () => requirePremium(context, 'Importing PDFs', _importPdf),
+                        onPressed: _busy ? null : _importPdf,
                         icon: const Icon(Icons.picture_as_pdf_outlined),
                         label: const Text('PDF'),
                       ),
@@ -196,7 +169,7 @@ class _DocumentsTabState extends State<DocumentsTab> {
                       ],
                     ),
                   ),
-                const SizedBox(height: 24),
+                const SizedBox(height: 28),
                 if (docs.isNotEmpty) const SectionTitle('Recent documents'),
               ],
             ),
@@ -205,7 +178,7 @@ class _DocumentsTabState extends State<DocumentsTab> {
             const SliverFillRemaining(hasScrollBody: false, child: _EmptyState())
           else
             SliverPadding(
-              padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
+              padding: EdgeInsets.fromLTRB(16, 0, 16, 24 + MediaQuery.paddingOf(context).bottom),
               sliver: SliverList.separated(
                 itemCount: docs.length,
                 separatorBuilder: (_, _) => const SizedBox(height: 8),
@@ -213,7 +186,7 @@ class _DocumentsTabState extends State<DocumentsTab> {
                   final doc = docs[i];
                   return Card(
                     child: ListTile(
-                      contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                      contentPadding: const EdgeInsets.fromLTRB(14, 6, 4, 6),
                       leading: SizedBox(
                         width: 46,
                         height: 60,
@@ -229,14 +202,23 @@ class _DocumentsTabState extends State<DocumentsTab> {
                                 ),
                         ),
                       ),
-                      title: Text(doc.name, maxLines: 1, overflow: TextOverflow.ellipsis),
+                      title: Text(
+                        doc.name,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(fontWeight: FontWeight.w600),
+                      ),
                       subtitle: Text(
-                        '${doc.pages.length} ${doc.pages.length == 1 ? 'page' : 'pages'} · '
+                        '${countPages(doc.pages.length)}, '
                         '${MaterialLocalizations.of(context).formatShortDate(doc.updatedAt)}',
                       ),
-                      trailing: const Icon(Icons.chevron_right),
+                      trailing: IconButton(
+                        onPressed: () => showDocumentMenu(context, doc),
+                        icon: const Icon(Icons.more_vert),
+                        tooltip: 'Download, share and more',
+                      ),
                       onTap: () => _open(doc),
-                      onLongPress: () => _confirmDelete(doc),
+                      onLongPress: () => showDocumentMenu(context, doc),
                     ),
                   );
                 },
@@ -248,62 +230,195 @@ class _DocumentsTabState extends State<DocumentsTab> {
   }
 }
 
-class _ScanCard extends StatelessWidget {
-  const _ScanCard({
-    required this.icon,
-    required this.title,
-    required this.subtitle,
-    required this.onTap,
-    this.primary = false,
-    this.enabled = true,
-  });
+/// The scanner's glass bed, with a page under the scan line. The line crosses
+/// the page once when the app opens.
+class _ScanBed extends StatelessWidget {
+  const _ScanBed({required this.onSingle, required this.onBatch});
 
-  final IconData icon;
-  final String title;
-  final String subtitle;
-  final VoidCallback onTap;
-  final bool primary;
-  final bool enabled;
+  final VoidCallback? onSingle, onBatch;
 
   @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    final fg = primary ? scheme.onPrimary : scheme.onSurface;
-    return Opacity(
-      opacity: enabled ? 1 : 0.5,
-      child: Material(
-        color: primary ? scheme.primary : scheme.surfaceContainerLow,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(18),
-          side: primary ? BorderSide.none : BorderSide(color: scheme.outlineVariant),
-        ),
-        child: InkWell(
-          borderRadius: BorderRadius.circular(18),
-          onTap: enabled ? onTap : null,
-          child: Padding(
-            padding: const EdgeInsets.all(16),
-            child: SizedBox(
-              height: 98,
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  Icon(icon, size: 30, color: fg),
-                  Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(title, style: TextStyle(color: fg, fontSize: 17, fontWeight: FontWeight.w700)),
-                      Text(subtitle, style: TextStyle(color: fg.withValues(alpha: 0.75), fontSize: 13)),
-                    ],
-                  ),
-                ],
+    final still = MediaQuery.disableAnimationsOf(context);
+    return Container(
+      padding: const EdgeInsets.all(20),
+      decoration: BoxDecoration(
+        gradient: Brand.bed,
+        borderRadius: BorderRadius.circular(28),
+        boxShadow: const [BoxShadow(color: Color(0x4D0A6C96), blurRadius: 28, offset: Offset(0, 12))],
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Put a page in view',
+                      style: Theme.of(context).textTheme.headlineSmall?.copyWith(color: Colors.white),
+                    ),
+                    const SizedBox(height: 6),
+                    const Text(
+                      'ScanDoc finds the edges and straightens it.',
+                      style: TextStyle(color: Color(0xE6FFFFFF), height: 1.35),
+                    ),
+                  ],
+                ),
               ),
+              const SizedBox(width: 16),
+              ExcludeSemantics(
+                child: TweenAnimationBuilder<double>(
+                  tween: Tween(begin: still ? 0.58 : 0, end: 0.58),
+                  duration: still ? Duration.zero : const Duration(milliseconds: 1400),
+                  curve: Curves.easeInOutCubic,
+                  builder: (_, at, _) => CustomPaint(size: const Size(92, 104), painter: _PagePainter(at)),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 18),
+          Row(
+            children: [
+              Expanded(
+                child: _BedButton(Icons.document_scanner, 'Single scan', onSingle, filled: true),
+              ),
+              const SizedBox(width: 10),
+              Expanded(child: _BedButton(Icons.library_add_outlined, 'Batch scan', onBatch)),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _BedButton extends StatelessWidget {
+  const _BedButton(this.icon, this.label, this.onTap, {this.filled = false});
+
+  final IconData icon;
+  final String label;
+  final VoidCallback? onTap;
+  final bool filled;
+
+  @override
+  Widget build(BuildContext context) {
+    final color = filled ? Brand.navy : Colors.white;
+    return Opacity(
+      opacity: onTap == null ? 0.5 : 1,
+      child: Material(
+        color: filled ? Colors.white : const Color(0x2EFFFFFF),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(16),
+          side: BorderSide(color: filled ? Colors.white : const Color(0x66FFFFFF)),
+        ),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: onTap,
+          child: SizedBox(
+            height: 54,
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Icon(icon, size: 21, color: color),
+                const SizedBox(width: 8),
+                Flexible(
+                  child: Text(
+                    label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(color: color, fontWeight: FontWeight.w700),
+                  ),
+                ),
+              ],
             ),
           ),
         ),
       ),
     );
   }
+}
+
+/// The page from the app icon, with the scan line [at] 0 (top) to 1 (bottom).
+class _PagePainter extends CustomPainter {
+  _PagePainter(this.at);
+
+  final double at;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final page = Rect.fromLTWH(size.width * 0.12, 0, size.width * 0.76, size.height);
+    const fold = 18.0;
+    final outline = Path()
+      ..moveTo(page.left + 7, page.top)
+      ..lineTo(page.right - fold, page.top)
+      ..lineTo(page.right, page.top + fold)
+      ..lineTo(page.right, page.bottom - 7)
+      ..quadraticBezierTo(page.right, page.bottom, page.right - 7, page.bottom)
+      ..lineTo(page.left + 7, page.bottom)
+      ..quadraticBezierTo(page.left, page.bottom, page.left, page.bottom - 7)
+      ..lineTo(page.left, page.top + 7)
+      ..quadraticBezierTo(page.left, page.top, page.left + 7, page.top);
+    canvas
+      ..drawPath(outline, Paint()..color = Colors.white)
+      ..drawPath(
+        Path()
+          ..moveTo(page.right - fold, page.top)
+          ..lineTo(page.right - fold, page.top + fold)
+          ..lineTo(page.right, page.top + fold)
+          ..close(),
+        Paint()..color = const Color(0xFFC9DCE9),
+      );
+
+    final ink = Paint()
+      ..color = const Color(0xFFB4C5D6)
+      ..strokeWidth = 4
+      ..strokeCap = StrokeCap.round;
+    for (final (i, width) in const [0.45, 0.78, 0.78, 0.55, 0.78, 0.78, 0.4].indexed) {
+      final y = page.top + 18 + i * 12.5;
+      canvas.drawLine(Offset(page.left + 10, y), Offset(page.left + 10 + (page.width - 20) * width, y), ink);
+    }
+
+    // Below the line the page is still in the scanner's light.
+    final y = size.height * at;
+    canvas
+      ..save()
+      ..clipPath(outline)
+      ..drawRect(
+        Rect.fromLTRB(page.left, y, page.right, page.bottom),
+        Paint()
+          ..shader = LinearGradient(
+            begin: Alignment.topCenter,
+            end: Alignment.bottomCenter,
+            colors: [Brand.beam.withValues(alpha: 0.55), Brand.beam.withValues(alpha: 0.08)],
+          ).createShader(Rect.fromLTRB(page.left, y, page.right, math.max(y + 1, page.bottom))),
+      )
+      ..restore();
+    final line = Paint()
+      ..strokeWidth = 4
+      ..strokeCap = StrokeCap.round;
+    canvas
+      ..drawLine(
+        Offset(3, y),
+        Offset(size.width - 3, y),
+        line
+          ..color = const Color(0xFF7CEBFF)
+          ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 6),
+      )
+      ..drawLine(
+        Offset(3, y),
+        Offset(size.width - 3, y),
+        Paint()
+          ..strokeWidth = 2.5
+          ..strokeCap = StrokeCap.round
+          ..color = const Color(0xFFC9F7FF),
+      );
+  }
+
+  @override
+  bool shouldRepaint(_PagePainter old) => old.at != at;
 }
 
 class _EmptyState extends StatelessWidget {
@@ -313,7 +428,7 @@ class _EmptyState extends StatelessWidget {
   Widget build(BuildContext context) {
     final muted = Theme.of(context).colorScheme.onSurfaceVariant;
     return Padding(
-      padding: const EdgeInsets.all(32),
+      padding: EdgeInsets.fromLTRB(32, 0, 32, 24 + MediaQuery.paddingOf(context).bottom),
       child: Column(
         mainAxisAlignment: MainAxisAlignment.center,
         children: [
@@ -322,8 +437,7 @@ class _EmptyState extends StatelessWidget {
           Text('No documents yet', style: Theme.of(context).textTheme.titleMedium),
           const SizedBox(height: 8),
           Text(
-            'Scan a page and ScanDoc will find the edges of the paper for you. '
-            'You can drag the corners to adjust before saving.',
+            'Your scans are kept here, on this phone only. Start with a single page, or batch scan a whole stack.',
             textAlign: TextAlign.center,
             style: TextStyle(color: muted),
           ),

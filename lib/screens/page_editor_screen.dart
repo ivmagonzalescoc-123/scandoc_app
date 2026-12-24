@@ -5,16 +5,20 @@ import 'package:provider/provider.dart';
 
 import '../models.dart';
 import '../state/documents_store.dart';
+import '../state/membership_store.dart';
+import '../theme.dart';
 import '../widgets/common.dart';
+import '../widgets/document_actions.dart';
+import '../widgets/glass.dart';
 import 'crop_screen.dart';
 
 const filterLabels = <PageFilter, String>{
   PageFilter.original: 'Original',
+  PageFilter.blackWhite: 'B&W',
   PageFilter.enhance: 'Enhance',
   PageFilter.vivid: 'Vivid',
   PageFilter.lighten: 'Lighten',
   PageFilter.grayscale: 'Grayscale',
-  PageFilter.blackWhite: 'B&W',
 };
 
 enum _Panel { filters, adjust }
@@ -70,8 +74,6 @@ class _PageEditorScreenState extends State<PageEditorScreen> {
     super.dispose();
   }
 
-  void _guard(VoidCallback action) => requirePremium(context, 'Editing pages', action);
-
   List<String> _targets(ScanDocument doc, ScanPage page) => _all ? [for (final p in doc.pages) p.id] : [page.id];
 
   Future<void> _work(int total, Future<void> Function(void Function(int done) progress) task) async {
@@ -94,53 +96,79 @@ class _PageEditorScreenState extends State<PageEditorScreen> {
     }
   }
 
-  void _edit(ScanDocument doc, ScanPage page, PageEdits Function(ScanPage p) change) => _guard(() {
-        final ids = _targets(doc, page);
-        _work(ids.length, (progress) => _store.editPages(doc.id, ids, change, onProgress: progress));
-      });
+  void _edit(ScanDocument doc, ScanPage page, PageEdits Function(ScanPage p) change) {
+    final ids = _targets(doc, page);
+    _work(ids.length, (progress) => _store.editPages(doc.id, ids, change, onProgress: progress));
+  }
+
+  void _filter(ScanDocument doc, ScanPage page, PageFilter filter) {
+    void apply() => _edit(doc, page, (p) => p.edits.withFilter(filter));
+    filter.isFree ? apply() : requirePremium(context, 'The ${filterLabels[filter]} filter', apply);
+  }
+
+  Future<void> _download(ScanDocument doc, ScanPage page) async {
+    if (doc.pages.length == 1) return downloadImages(context, doc);
+    final all = await showGlassSheet<bool>(
+      context,
+      title: 'Download as pictures',
+      builder: (sheet) => [
+        ListTile(
+          leading: const Icon(Icons.image_outlined),
+          title: const Text('This page'),
+          onTap: () => Navigator.pop(sheet, false),
+        ),
+        ListTile(
+          leading: const Icon(Icons.photo_library_outlined),
+          title: Text('All ${doc.pages.length} pages'),
+          onTap: () => Navigator.pop(sheet, true),
+        ),
+      ],
+    );
+    if (all != null && mounted) await downloadImages(context, doc, all ? null : [page]);
+  }
 
   void _rotate(ScanDocument doc, ScanPage page, int degrees) =>
-      _guard(() => _store.rotatePages(doc.id, _targets(doc, page).toSet(), degrees: degrees));
+      _store.rotatePages(doc.id, _targets(doc, page).toSet(), degrees: degrees);
 
-  void _crop(ScanDocument doc, ScanPage page) => _guard(() async {
-        if (!_all || doc.pages.length == 1) {
-          final result = await Navigator.of(context).push(
-            MaterialPageRoute<CropResult>(fullscreenDialog: true, builder: (_) => CropScreen(page: page)),
-          );
-          if (result == null || !mounted) return;
-          await _work(
-            1,
-            (_) => _store.editPages(doc.id, [page.id], (p) => p.edits.withCorners(result.corners)),
-          );
-          return;
-        }
-        final ok = await confirm(
-          context,
-          title: 'Auto-crop all pages?',
-          body: 'ScanDoc finds the paper on every page and crops to it. Pages where it isn’t clear stay as they are.',
-          action: 'Auto-crop',
-        );
-        if (!ok || !mounted) return;
-        final total = doc.pages.length;
-        await _work(total, (progress) async {
-          final found = await _store.autoCrop(doc.id, _targets(doc, page), onProgress: progress);
-          if (!mounted) return;
-          ScaffoldMessenger.of(context)
-              .showSnackBar(SnackBar(content: Text('Cropped $found of $total pages')));
-        });
-      });
+  Future<void> _crop(ScanDocument doc, ScanPage page) async {
+    if (!_all || doc.pages.length == 1) {
+      final result = await Navigator.of(context).push(
+        MaterialPageRoute<CropResult>(fullscreenDialog: true, builder: (_) => CropScreen(page: page)),
+      );
+      if (result == null || !mounted) return;
+      await _work(
+        1,
+        (_) => _store.editPages(doc.id, [page.id], (p) => p.edits.withCorners(result.corners)),
+      );
+      return;
+    }
+    final ok = await confirm(
+      context,
+      title: 'Auto-crop all pages?',
+      body: 'ScanDoc finds the paper on every page and crops to it. Pages where it isn’t clear stay as they are.',
+      action: 'Auto-crop',
+    );
+    if (!ok || !mounted) return;
+    final total = doc.pages.length;
+    await _work(total, (progress) async {
+      final found = await _store.autoCrop(doc.id, _targets(doc, page), onProgress: progress);
+      if (!mounted) return;
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text('Cropped $found of $total pages')));
+    });
+  }
 
-  void _delete(ScanDocument doc, ScanPage page) => _guard(() async {
-        final ok = await confirm(
-          context,
-          title: 'Delete this page?',
-          action: 'Delete',
-          destructive: true,
-        );
-        if (!ok || !mounted) return;
-        if (doc.pages.length == 1) Navigator.of(context).pop();
-        await _store.removePages(doc.id, {page.id});
-      });
+  Future<void> _delete(ScanDocument doc, ScanPage page) async {
+    final ok = await confirm(
+      context,
+      title: 'Delete this page?',
+      action: 'Delete',
+      destructive: true,
+    );
+    if (!ok || !mounted) return;
+    if (doc.pages.length == 1) Navigator.of(context).pop();
+    await _store.removePages(doc.id, {page.id});
+  }
 
   Future<Map<PageFilter, Uint8List>> _previewsFor(ScanPage page) {
     // Only the crop changes what the small previews show.
@@ -159,17 +187,15 @@ class _PageEditorScreenState extends State<PageEditorScreen> {
   Widget build(BuildContext context) {
     final doc = context.watch<DocumentsStore>().byId(widget.docId);
     if (doc == null || doc.pages.isEmpty) {
-      return Scaffold(appBar: AppBar(), body: const Center(child: Text('There are no pages here.')));
+      return AppScaffold(appBar: AppBar(), body: const Center(child: Text('There are no pages here.')));
     }
     final index = _index.clamp(0, doc.pages.length - 1);
     final page = doc.pages[index];
     final many = doc.pages.length > 1;
+    final fullAccess = context.watch<MembershipStore>().hasFullAccess;
 
     return Theme(
-      data: ThemeData(
-        colorScheme: ColorScheme.fromSeed(seedColor: const Color(0xFF2563EB), brightness: Brightness.dark),
-        useMaterial3: true,
-      ),
+      data: darkTheme,
       child: Builder(
         builder: (context) => Scaffold(
           backgroundColor: Colors.black,
@@ -177,6 +203,11 @@ class _PageEditorScreenState extends State<PageEditorScreen> {
             backgroundColor: Colors.black,
             title: Text('Page ${index + 1} of ${doc.pages.length}'),
             actions: [
+              IconButton(
+                onPressed: _busy == null ? () => _download(doc, page) : null,
+                icon: const Icon(Icons.download_outlined),
+                tooltip: 'Download as picture',
+              ),
               TextButton(
                 onPressed: _busy == null ? () => Navigator.of(context).pop() : null,
                 child: const Text('Done'),
@@ -230,9 +261,9 @@ class _PageEditorScreenState extends State<PageEditorScreen> {
                           value: _all,
                           onChanged: (v) => setState(() => _all = v),
                         ),
-                      if (_panel == _Panel.filters) _filters(doc, page),
+                      if (_panel == _Panel.filters) _filters(doc, page, fullAccess),
                       if (_panel == _Panel.adjust) _adjust(doc, page),
-                      _tools(doc, page),
+                      _tools(doc, page, fullAccess),
                     ],
                   ),
                 ),
@@ -270,8 +301,7 @@ class _PageEditorScreenState extends State<PageEditorScreen> {
     );
   }
 
-  Widget _filters(ScanDocument doc, ScanPage page) {
-    final scheme = ColorScheme.fromSeed(seedColor: const Color(0xFF2563EB), brightness: Brightness.dark);
+  Widget _filters(ScanDocument doc, ScanPage page, bool fullAccess) {
     return SizedBox(
       height: 112,
       child: FutureBuilder<Map<PageFilter, Uint8List>>(
@@ -285,30 +315,34 @@ class _PageEditorScreenState extends State<PageEditorScreen> {
                 button: true,
                 selected: page.edits.filter == f,
                 child: InkWell(
-                  onTap: () => _edit(doc, page, (p) => p.edits.withFilter(f)),
+                  borderRadius: BorderRadius.circular(12),
+                  onTap: () => _filter(doc, page, f),
                   child: Padding(
                     padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 6),
                     child: Column(
                       children: [
-                        Container(
-                          width: 66,
-                          height: 78,
-                          clipBehavior: Clip.antiAlias,
-                          decoration: BoxDecoration(
-                            color: Colors.white10,
-                            borderRadius: BorderRadius.circular(8),
-                            border: Border.all(
-                              color: page.edits.filter == f ? scheme.primary : Colors.transparent,
-                              width: 3,
+                        Stack(children: [
+                          Container(
+                            width: 66,
+                            height: 78,
+                            clipBehavior: Clip.antiAlias,
+                            decoration: BoxDecoration(
+                              color: Colors.white10,
+                              borderRadius: BorderRadius.circular(12),
+                              border: Border.all(
+                                color: page.edits.filter == f ? Brand.beam : Colors.transparent,
+                                width: 3,
+                              ),
                             ),
+                            child: snapshot.data?[f] == null
+                                ? null
+                                : RotatedBox(
+                                    quarterTurns: page.rotation ~/ 90,
+                                    child: Image.memory(snapshot.data![f]!, fit: BoxFit.cover, gaplessPlayback: true),
+                                  ),
                           ),
-                          child: snapshot.data?[f] == null
-                              ? null
-                              : RotatedBox(
-                                  quarterTurns: page.rotation ~/ 90,
-                                  child: Image.memory(snapshot.data![f]!, fit: BoxFit.cover, gaplessPlayback: true),
-                                ),
-                        ),
+                          if (!fullAccess && !f.isFree) const Positioned(top: 7, right: 7, child: PremiumLock()),
+                        ]),
                         const SizedBox(height: 4),
                         Text(filterLabels[f]!, style: const TextStyle(fontSize: 11)),
                       ],
@@ -358,17 +392,17 @@ class _PageEditorScreenState extends State<PageEditorScreen> {
     );
   }
 
-  Widget _tools(ScanDocument doc, ScanPage page) {
+  Widget _tools(ScanDocument doc, ScanPage page, bool fullAccess) {
     void show(_Panel panel) => setState(() => _panel = _panel == panel ? null : panel);
     return Row(
       children: [
-        for (final (icon, label, active, action) in [
-          (Icons.auto_fix_high, 'Filters', _panel == _Panel.filters, () => show(_Panel.filters)),
-          (Icons.tune, 'Adjust', _panel == _Panel.adjust, () => show(_Panel.adjust)),
-          (Icons.crop, 'Crop', false, () => _crop(doc, page)),
-          (Icons.rotate_left, 'Left', false, () => _rotate(doc, page, 270)),
-          (Icons.rotate_right, 'Right', false, () => _rotate(doc, page, 90)),
-          (Icons.delete_outline, 'Delete', false, () => _delete(doc, page)),
+        for (final (icon, label, active, free, action) in [
+          (Icons.auto_fix_high, 'Filters', _panel == _Panel.filters, true, () => show(_Panel.filters)),
+          (Icons.tune, 'Adjust', _panel == _Panel.adjust, false, () => requirePremium(context, 'Adjusting light', () => show(_Panel.adjust))),
+          (Icons.crop, 'Crop', false, true, () => _crop(doc, page)),
+          (Icons.rotate_left, 'Left', false, true, () => _rotate(doc, page, 270)),
+          (Icons.rotate_right, 'Right', false, true, () => _rotate(doc, page, 90)),
+          (Icons.delete_outline, 'Delete', false, true, () => _delete(doc, page)),
         ])
           Expanded(
             child: InkWell(
@@ -378,11 +412,17 @@ class _PageEditorScreenState extends State<PageEditorScreen> {
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    Icon(icon, color: active ? const Color(0xFF93B4FF) : Colors.white),
-                    const SizedBox(height: 2),
+                    Stack(
+                      clipBehavior: Clip.none,
+                      children: [
+                        Icon(icon, color: active ? Brand.beam : Colors.white),
+                        if (!free && !fullAccess) const Positioned(top: -5, right: -8, child: PremiumLock()),
+                      ],
+                    ),
+                    const SizedBox(height: 4),
                     Text(
                       label,
-                      style: TextStyle(fontSize: 11, color: active ? const Color(0xFF93B4FF) : Colors.white),
+                      style: TextStyle(fontSize: 11, color: active ? Brand.beam : Colors.white),
                     ),
                   ],
                 ),
