@@ -1,3 +1,4 @@
+import 'dart:math' as math;
 import 'dart:ui';
 
 import 'package:flutter/material.dart';
@@ -123,8 +124,17 @@ Future<T?> showGlassSheet<T>(BuildContext context, {String? title, required List
       backgroundColor: Colors.transparent,
       elevation: 0,
       barrierColor: const Color(0x660B1E4A),
-      builder: (sheet) => ConstrainedBox(
-        constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(sheet).height * 0.85),
+      builder: (sheet) => Container(
+        // Stays above the keyboard.
+        padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(sheet).bottom),
+        constraints: BoxConstraints(
+          maxHeight: math.max(
+            MediaQuery.sizeOf(sheet).height * 0.85,
+            MediaQuery.viewInsetsOf(sheet).bottom == 0
+                ? 0
+                : MediaQuery.sizeOf(sheet).height - MediaQuery.viewPaddingOf(sheet).top - 8,
+          ),
+        ),
         child: Glass(
           borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
           color: Theme.of(sheet).colorScheme.surface.withValues(alpha: 0.9),

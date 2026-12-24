@@ -7,6 +7,7 @@ import 'package:http/http.dart' as http;
 
 import '../config.dart';
 import '../models.dart';
+import '../terms.dart';
 
 /// The server could not be reached (no internet, server down, or timeout).
 class NetworkException implements Exception {
@@ -27,6 +28,15 @@ class ApiException implements Exception {
   String toString() => message;
 }
 
+typedef FullName = ({String first, String last});
+
+typedef UserDetails = ({
+  ManagedUser user,
+  List<SubscriptionEvent> events,
+  List<UserDevice> devices,
+  List<Activity> activities,
+});
+
 class AuthResult {
   AuthResult(this.token, this.user);
   final String token;
@@ -36,9 +46,17 @@ class AuthResult {
 /// Client for the ScanDoc Laravel API. Only used for accounts and membership;
 /// everything else in the app works offline.
 class Api {
-  Api({http.Client? client}) : _client = client ?? http.Client();
+  Api({http.Client? client, this.device = const {}}) : _client = client ?? http.Client();
 
   final http.Client _client;
+
+  /// Describes this phone. Sent when logging in and signing up, where the user
+  /// agrees to it, and later only while [shareDevice] is on.
+  final Map<String, String> device;
+  bool shareDevice = false;
+
+  /// How often Premium tools were used since logging in.
+  int premiumUses = 0;
 
   /// A free server sleeps when unused and can take a minute to start.
   static const _timeout = Duration(seconds: 90);
@@ -75,6 +93,7 @@ class Api {
       'Accept': 'application/json',
       if (body != null) 'Content-Type': 'application/json',
       if (token != null) 'Authorization': 'Bearer $token',
+      if ((token == null || shareDevice) && device.isNotEmpty) ...{...device, 'X-Premium-Uses': '$premiumUses'},
     });
     if (body != null) (request as http.Request).body = jsonEncode(body);
 
@@ -114,22 +133,47 @@ class Api {
 
   ApiUser _user(dynamic data) => ApiUser.fromJson(data as Map<String, dynamic>);
 
-  Future<AuthResult> register(String name, String email, String password, String deviceName) async => _auth(
-        await _request('POST', '/auth/register',
-            body: {'name': name, 'email': email, 'password': password, 'device_name': deviceName}),
+  /// Returns the account, or a sign-up that waits for the code from the email.
+  /// The server skips the code while no Gmail account is connected to it.
+  Future<({AuthResult? account, PendingSignUp? pending})> register(SignUpDetails details, String deviceName) async {
+    final data = await _request('POST', '/auth/register', body: {
+      'first_name': details.firstName,
+      'last_name': details.lastName,
+      'phone': details.phone,
+      'email': details.email,
+      'password': details.password,
+      'terms_version': termsVersion,
+      'device_name': deviceName,
+    });
+    return data['sign_up'] == null
+        ? (account: _auth(data), pending: null)
+        : (account: null, pending: PendingSignUp(data['sign_up'] as String, details));
+  }
+
+  Future<AuthResult> verify(String signUp, String code, String deviceName) async => _auth(
+        await _request('POST', '/auth/register/verify',
+            body: {'sign_up': signUp, 'code': code, 'device_name': deviceName}),
       );
 
   Future<AuthResult> login(String email, String password, String deviceName) async => _auth(
-        await _request('POST', '/auth/login', body: {'email': email, 'password': password, 'device_name': deviceName}),
+        await _request('POST', '/auth/login', body: {
+          'email': email,
+          'password': password,
+          'device_name': deviceName,
+          'terms_version': termsVersion,
+        }),
       );
+
+  Future<ApiUser> acceptTerms(String token) async =>
+      _user(await _request('POST', '/me/terms', token: token, body: {'terms_version': termsVersion}));
 
   Future<void> logout(String token) =>
       _request('POST', '/auth/logout', token: token, timeout: const Duration(seconds: 15));
 
   Future<ApiUser> me(String token) async => _user(await _request('GET', '/me', token: token));
 
-  Future<ApiUser> updateName(String token, String name) async =>
-      _user(await _request('PATCH', '/me', token: token, body: {'name': name}));
+  Future<ApiUser> updateName(String token, FullName name) async =>
+      _user(await _request('PATCH', '/me', token: token, body: {'first_name': name.first, 'last_name': name.last}));
 
   /// Also logs out every other device.
   Future<void> changePassword(String token, String current, String password) =>
@@ -144,9 +188,6 @@ class Api {
       );
 
   Future<ApiUser> removeAvatar(String token) async => _user(await _request('DELETE', '/me/avatar', token: token));
-
-  Future<ApiUser> subscribe(String token, String period) async =>
-      _user(await _request('POST', '/subscription', token: token, body: {'period': period}));
 
   Future<ApiUser> cancelSubscription(String token) async =>
       _user(await _request('DELETE', '/subscription', token: token));
@@ -167,15 +208,56 @@ class Api {
     );
   }
 
-  Future<({ManagedUser user, List<SubscriptionEvent> events})> userDetails(String token, int id) async {
+  Future<UserDetails> userDetails(String token, int id) async {
     final data = await _request('GET', '/admin/users/$id', token: token);
     return (
+      devices: [for (final d in data['devices'] as List? ?? []) UserDevice.fromJson(d as Map<String, dynamic>)],
+      activities: [for (final a in data['activities'] as List? ?? []) Activity.fromJson(a as Map<String, dynamic>)],
       user: _managed(data['user']),
       events: [for (final e in data['events'] as List) SubscriptionEvent.fromJson(e as Map<String, dynamic>)],
     );
   }
 
   ManagedUser _managed(dynamic data) => ManagedUser.fromJson(data as Map<String, dynamic>);
+
+  Future<ManagedUser> setName(String token, int id, FullName name) async => _managed(
+        await _request('PATCH', '/admin/users/$id',
+            token: token, body: {'first_name': name.first, 'last_name': name.last}),
+      );
+
+  Future<ActivitySummary> activitySummary(String token) async => ActivitySummary.fromJson(
+        await _request('GET', '/admin/activity/summary?utc_offset=${DateTime.now().timeZoneOffset.inMinutes}',
+            token: token) as Map<String, dynamic>,
+      );
+
+  Future<PagedList<Activity>> activity(String token, {String search = '', String filter = 'all', int page = 1}) async {
+    final query = Uri(queryParameters: {'search': search, 'filter': filter, 'page': '$page'}).query;
+    return PagedList.fromJson(
+      await _request('GET', '/admin/activity?$query', token: token) as Map<String, dynamic>,
+      Activity.fromJson,
+    );
+  }
+
+  Future<ActivityDetails> activityDetails(String token, int id) async =>
+      ActivityDetails.fromJson(await _request('GET', '/admin/activity/$id', token: token) as Map<String, dynamic>);
+
+  Future<PagedList<Block>> blocks(String token, {int page = 1}) async => PagedList.fromJson(
+        await _request('GET', '/admin/blocks?page=$page', token: token) as Map<String, dynamic>,
+        Block.fromJson,
+      );
+
+  /// [days] is null to block until someone removes it.
+  Future<Block> block(String token, {required bool device, required String value, int? days}) async => Block.fromJson(
+        await _request('POST', '/admin/blocks',
+            token: token, body: {'type': device ? 'device' : 'ip', 'value': value, 'days': days}) as Map<String, dynamic>,
+      );
+
+  Future<void> unblock(String token, int id) => _request('DELETE', '/admin/blocks/$id', token: token);
+
+  /// Gives the user a random password and returns it. The server never shows it
+  /// again. Also logs the user out everywhere.
+  Future<String> resetPassword(String token, int id) async =>
+      (await _request('POST', '/admin/users/$id/password', token: token))['password'] as String;
 
   Future<ManagedUser> setDisabled(String token, int id, bool disabled) async =>
       _managed(await _request('PATCH', '/admin/users/$id/status', token: token, body: {'disabled': disabled}));
@@ -213,13 +295,14 @@ class Api {
 
   Future<ManagedUser> createUser(
     String token, {
-    required String name,
+    required FullName name,
     required String email,
     required String password,
     required String role,
   }) async =>
       _managed(await _request('POST', '/admin/users', token: token, body: {
-        'name': name.trim(),
+        'first_name': name.first,
+        'last_name': name.last,
         'email': email.trim().toLowerCase(),
         'password': password,
         'role': role,

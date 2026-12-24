@@ -23,7 +23,9 @@ bool hasWatermark(MembershipStore membership, ScanDocument doc) => !membership.h
 
 Future<void> exportPdf(BuildContext context, ScanDocument doc, {required bool share}) async {
   final storage = context.read<DocumentsStore>().storage;
-  final watermark = hasWatermark(context.read<MembershipStore>(), doc);
+  final membership = context.read<MembershipStore>();
+  final watermark = hasWatermark(membership, doc);
+  if (!watermark && !doc.watermarkRemoved) membership.notePremiumUse();
   try {
     final bytes = await withProgress(context, 'Building PDF…', () => createPdf(doc, storage, watermark: watermark));
     if (share) {
@@ -113,9 +115,44 @@ Future<bool> deleteDocument(BuildContext context, ScanDocument doc) async {
 
 /// Offers the two ways to get this document without the watermark.
 Future<void> offerCleanPdf(BuildContext context, ScanDocument doc) async {
-  final watch = await showGlassSheet<bool>(
+  final store = context.read<DocumentsStore>();
+  if (!await _watchAdOrUpgrade(
     context,
     title: 'Remove the watermark',
+    premium: 'No watermark or ads on any document, plus every editing tool.',
+  )) {
+    return;
+  }
+  await store.removeWatermark(doc.id);
+  if (context.mounted) _snack(context, 'Watermark removed from this document');
+}
+
+/// Whether this document may be drawn on and signed. On the Free plan it offers
+/// to watch an ad for it first.
+Future<bool> unlockMarkup(BuildContext context, ScanDocument doc) async {
+  if (doc.markupUnlocked) return true;
+  if (context.read<MembershipStore>().hasFullAccess) {
+    context.read<MembershipStore>().notePremiumUse();
+    return true;
+  }
+  final store = context.read<DocumentsStore>();
+  if (!await _watchAdOrUpgrade(
+    context,
+    title: 'Draw and sign',
+    premium: 'Draw on and sign any document without ads, plus every editing tool.',
+  )) {
+    return false;
+  }
+  await store.unlockMarkup(doc.id);
+  return true;
+}
+
+/// Lets someone on the Free plan choose between an ad and Premium. Returns
+/// whether an ad was watched to the end.
+Future<bool> _watchAdOrUpgrade(BuildContext context, {required String title, required String premium}) async {
+  final watch = await showGlassSheet<bool>(
+    context,
+    title: title,
     builder: (sheet) => [
       if (RewardedAds.offered)
         ListTile(
@@ -127,22 +164,23 @@ Future<void> offerCleanPdf(BuildContext context, ScanDocument doc) async {
       ListTile(
         leading: Icon(Icons.workspace_premium, color: premiumText(sheet)),
         title: const Text('Get Premium'),
-        subtitle: const Text('No watermark or ads on any document, plus every editing tool.'),
+        subtitle: Text(premium),
         onTap: () => Navigator.pop(sheet, false),
       ),
     ],
   );
-  if (watch == null || !context.mounted) return;
-  if (!watch) return openUpgradeOrLogin(context);
-
-  final store = context.read<DocumentsStore>();
+  if (watch == null || !context.mounted) return false;
+  if (!watch) {
+    openUpgradeOrLogin(context);
+    return false;
+  }
   try {
     final earned = await withProgress(context, 'Loading the ad…', RewardedAds.watch);
-    if (earned) await store.removeWatermark(doc.id);
-    if (!context.mounted) return;
-    _snack(context, earned ? 'Watermark removed from this document' : 'Watch the ad to the end to remove the watermark');
+    if (!earned && context.mounted) _snack(context, 'Watch the ad to the end to unlock this');
+    return earned;
   } catch (e) {
     if (context.mounted) showMessage(context, 'The ad could not be shown', '$e');
+    return false;
   }
 }
 

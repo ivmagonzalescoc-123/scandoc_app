@@ -11,11 +11,12 @@ import '../widgets/common.dart';
 import '../widgets/document_actions.dart';
 import '../widgets/glass.dart';
 import 'crop_screen.dart';
+import 'markup_screen.dart';
 
 const filterLabels = <PageFilter, String>{
   PageFilter.original: 'Original',
   PageFilter.blackWhite: 'B&W',
-  PageFilter.enhance: 'Enhance',
+  PageFilter.enhance: 'Magic color',
   PageFilter.vivid: 'Vivid',
   PageFilter.lighten: 'Lighten',
   PageFilter.grayscale: 'Grayscale',
@@ -47,7 +48,7 @@ class _PageEditorScreenState extends State<PageEditorScreen> {
   String? _busy;
 
   // Slider positions while dragging.
-  double? _brightness, _contrast;
+  double? _brightness, _contrast, _sharpness;
 
   String? _previewKey;
   Future<Map<PageFilter, Uint8List>>? _previews;
@@ -90,7 +91,7 @@ class _PageEditorScreenState extends State<PageEditorScreen> {
       if (mounted) {
         setState(() {
           _busy = null;
-          _brightness = _contrast = null;
+          _brightness = _contrast = _sharpness = null;
         });
       }
     }
@@ -130,8 +131,27 @@ class _PageEditorScreenState extends State<PageEditorScreen> {
   void _rotate(ScanDocument doc, ScanPage page, int degrees) =>
       _store.rotatePages(doc.id, _targets(doc, page).toSet(), degrees: degrees);
 
+  Future<void> _markup(ScanDocument doc, ScanPage page) async {
+    if (!await unlockMarkup(context, doc) || !mounted) return;
+    final marks = await Navigator.of(context).push(
+      MaterialPageRoute<List<Mark>>(fullscreenDialog: true, builder: (_) => MarkupScreen(page: page)),
+    );
+    if (marks == null || !mounted) return;
+    await _work(1, (_) => _store.editPages(doc.id, [page.id], (p) => p.edits.withMarks(marks)));
+  }
+
   Future<void> _crop(ScanDocument doc, ScanPage page) async {
     if (!_all || doc.pages.length == 1) {
+      if (page.edits.marks.isNotEmpty) {
+        final ok = await confirm(
+          context,
+          title: 'Crop this page again?',
+          body: 'Drawings, text and signatures on it will be removed.',
+          action: 'Crop',
+          destructive: true,
+        );
+        if (!ok || !mounted) return;
+      }
       final result = await Navigator.of(context).push(
         MaterialPageRoute<CropResult>(fullscreenDialog: true, builder: (_) => CropScreen(page: page)),
       );
@@ -225,7 +245,7 @@ class _PageEditorScreenState extends State<PageEditorScreen> {
                       itemCount: doc.pages.length,
                       onPageChanged: (i) => setState(() {
                         _index = i;
-                        _brightness = _contrast = null;
+                        _brightness = _contrast = _sharpness = null;
                         _zoom.value = Matrix4.identity();
                       }),
                       itemBuilder: (_, i) => _pageView(doc.pages[i], i == index),
@@ -359,9 +379,10 @@ class _PageEditorScreenState extends State<PageEditorScreen> {
   Widget _adjust(ScanDocument doc, ScanPage page) {
     final brightness = _brightness ?? page.edits.brightness.toDouble();
     final contrast = _contrast ?? page.edits.contrast.toDouble();
+    final sharpness = _sharpness ?? page.edits.sharpness.toDouble();
     void apply(double _) =>
-        _edit(doc, page, (p) => p.edits.withLight(brightness.round(), contrast.round()));
-    Widget row(IconData icon, String label, double value, ValueChanged<double> onChanged) => Row(
+        _edit(doc, page, (p) => p.edits.withLight(brightness.round(), contrast.round(), sharpness.round()));
+    Widget row(IconData icon, String label, double value, ValueChanged<double> onChanged, {double min = -100}) => Row(
           children: [
             const SizedBox(width: 16),
             Icon(icon, size: 20),
@@ -369,7 +390,7 @@ class _PageEditorScreenState extends State<PageEditorScreen> {
             SizedBox(width: 72, child: Text(label, style: const TextStyle(fontSize: 13))),
             Expanded(
               child: Slider(
-                min: -100,
+                min: min,
                 max: 100,
                 value: value,
                 label: label,
@@ -381,12 +402,13 @@ class _PageEditorScreenState extends State<PageEditorScreen> {
           ],
         );
     return SizedBox(
-      height: 112,
+      height: 148,
       child: Column(
         mainAxisAlignment: MainAxisAlignment.center,
         children: [
           row(Icons.brightness_6, 'Brightness', brightness, (v) => setState(() => _brightness = v)),
           row(Icons.contrast, 'Contrast', contrast, (v) => setState(() => _contrast = v)),
+          row(Icons.deblur, 'Sharpness', sharpness, (v) => setState(() => _sharpness = v), min: 0),
         ],
       ),
     );
@@ -399,6 +421,7 @@ class _PageEditorScreenState extends State<PageEditorScreen> {
         for (final (icon, label, active, free, action) in [
           (Icons.auto_fix_high, 'Filters', _panel == _Panel.filters, true, () => show(_Panel.filters)),
           (Icons.tune, 'Adjust', _panel == _Panel.adjust, false, () => requirePremium(context, 'Adjusting light', () => show(_Panel.adjust))),
+          (Icons.draw_outlined, 'Markup', false, doc.markupUnlocked, () => _markup(doc, page)),
           (Icons.crop, 'Crop', false, true, () => _crop(doc, page)),
           (Icons.rotate_left, 'Left', false, true, () => _rotate(doc, page, 270)),
           (Icons.rotate_right, 'Right', false, true, () => _rotate(doc, page, 90)),
@@ -420,9 +443,12 @@ class _PageEditorScreenState extends State<PageEditorScreen> {
                       ],
                     ),
                     const SizedBox(height: 4),
-                    Text(
-                      label,
-                      style: TextStyle(fontSize: 11, color: active ? Brand.beam : Colors.white),
+                    FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: Text(
+                        label,
+                        style: TextStyle(fontSize: 11, color: active ? Brand.beam : Colors.white),
+                      ),
                     ),
                   ],
                 ),

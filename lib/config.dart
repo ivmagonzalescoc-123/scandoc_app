@@ -17,6 +17,10 @@ const apiUrl = String.fromEnvironment('API_URL', defaultValue: 'http://127.0.0.1
 ///   flutter run --dart-define=FREE_FOR_ALL=true
 const freeForAll = bool.fromEnvironment('FREE_FOR_ALL');
 
+/// Who to contact to buy a voucher, while the app takes no payments itself.
+const developerName = 'Ivan Louiz Gonzales';
+const developerFacebook = 'https://www.facebook.com/gonzalesivanlouiz';
+
 /// Unity Ads. Copy the two Game IDs from the Unity dashboard (cloud.unity.com,
 /// your project, Monetization). They are not secret. Without one, release
 /// builds don't offer ads.

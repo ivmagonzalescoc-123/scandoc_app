@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 
 import '../../models.dart';
@@ -6,6 +7,7 @@ import '../../services/api.dart';
 import '../../state/membership_store.dart';
 import '../../widgets/glass.dart';
 import '../../widgets/common.dart';
+import 'activity_screen.dart';
 import 'admin_common.dart';
 
 /// One account: its Premium, status, role and history.
@@ -37,6 +39,70 @@ class UserScreen extends StatelessWidget {
     if (result != null && context.mounted) await reload();
   }
 
+  Future<void> _rename(BuildContext context, ApiUser account, Future<void> Function() reload) async {
+    final name = await promptName(context, account);
+    if (name == null || !context.mounted) return;
+    await _run(context, reload, (api, token) => api.setName(token, userId, name));
+  }
+
+  Future<void> _resetPassword(BuildContext context, ApiUser account) async {
+    final ok = await confirm(
+      context,
+      title: 'Reset this password?',
+      body: 'The current password of ${account.name} stops working, and every device is logged out.',
+      action: 'Reset',
+      destructive: true,
+    );
+    if (!ok || !context.mounted) return;
+    final password = await runAdminAction(
+      context,
+      'Creating a password…',
+      (api, token) => api.resetPassword(token, userId),
+    );
+    if (password == null || !context.mounted) return;
+    final copy = await showGlassSheet<bool>(
+      context,
+      title: 'New password',
+      builder: (sheet) => [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(20, 4, 20, 8),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Card(
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 20),
+                  child: SelectableText(
+                    password,
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(fontFamily: 'monospace', fontSize: 22, fontWeight: FontWeight.w700),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 12),
+              Text(
+                'Send it to ${account.name} (${account.email}) now. It is shown only once, and can be changed '
+                'under Profile after logging in.',
+                style: TextStyle(color: Theme.of(sheet).colorScheme.onSurfaceVariant),
+              ),
+              const SizedBox(height: 16),
+              FilledButton.icon(
+                onPressed: () => Navigator.pop(sheet, true),
+                icon: const Icon(Icons.copy),
+                label: const Text('Copy password'),
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+    if (copy != true) return;
+    await Clipboard.setData(ClipboardData(text: password));
+    if (context.mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Password copied')));
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final isAdmin = context.select<MembershipStore, bool>((m) => m.user?.isAdmin ?? false);
@@ -44,7 +110,7 @@ class UserScreen extends StatelessWidget {
 
     return AppScaffold(
       appBar: AppBar(title: const Text('Account')),
-      body: AdminLoader<({ManagedUser user, List<SubscriptionEvent> events})>(
+      body: AdminLoader<UserDetails>(
         load: (api, token) => api.userDetails(token, userId),
         builder: (context, data, reload) {
           final user = data.user;
@@ -57,7 +123,38 @@ class UserScreen extends StatelessWidget {
 
           return [
             Text(account.name, style: Theme.of(context).textTheme.headlineSmall),
-            SelectableText(account.email),
+            const SizedBox(height: 16),
+            Card(
+              child: Column(
+                children: [
+                  ListTile(
+                    title: const Text('Name'),
+                    subtitle: Text(account.name),
+                    trailing: user.canManage ? const Icon(Icons.edit_outlined) : null,
+                    onTap: user.canManage ? () => _rename(context, account, reload) : null,
+                  ),
+                  const Divider(),
+                  ListTile(
+                    title: const Text('Email'),
+                    subtitle: SelectableText(account.email),
+                    trailing: Text(user.emailVerified ? 'Checked' : 'Not checked'),
+                  ),
+                  if (account.phone != null) ...[
+                    const Divider(),
+                    ListTile(title: const Text('Mobile number'), subtitle: SelectableText(account.phone!)),
+                  ],
+                  if (user.canManage) ...[
+                    const Divider(),
+                    ListTile(
+                      title: const Text('Reset password'),
+                      subtitle: const Text('Creates a random one for you to send'),
+                      trailing: const Icon(Icons.key_outlined),
+                      onTap: () => _resetPassword(context, account),
+                    ),
+                  ],
+                ],
+              ),
+            ),
             const SizedBox(height: 16),
             Card(
               child: Column(
@@ -73,7 +170,7 @@ class UserScreen extends StatelessWidget {
             const SizedBox(height: 16),
             if (user.canManage) ...[
               FilledButton.icon(
-                style: FilledButton.styleFrom(backgroundColor: const Color(0xFFB45309)),
+                style: premiumButton,
                 icon: const Icon(Icons.workspace_premium),
                 label: Text(account.isPremium ? 'Add time or make permanent' : 'Upgrade to Premium'),
                 onPressed: () async {
@@ -87,6 +184,7 @@ class UserScreen extends StatelessWidget {
                   await _run(context, reload, (api, token) => api.setPlan(token, userId, period));
                 },
               ),
+              const SizedBox(height: 8),
               if (account.isPremium)
                 OutlinedButton(
                   onPressed: () async {
@@ -115,6 +213,7 @@ class UserScreen extends StatelessWidget {
                   },
                   child: const Text('Change role'),
                 ),
+              const SizedBox(height: 8),
               OutlinedButton(
                 style: user.disabled
                     ? null
@@ -136,6 +235,55 @@ class UserScreen extends StatelessWidget {
               ),
             ] else
               const Text('You can’t change this account.'),
+            if (data.devices.isNotEmpty) ...[
+              const SizedBox(height: 24),
+              const SectionTitle('Phones'),
+              Card(
+                child: Column(
+                  children: [
+                    for (final device in data.devices)
+                      ListTile(
+                        leading: Icon(device.block == null ? Icons.phone_android : Icons.block),
+                        title: Text(device.name),
+                        subtitle: Text(
+                          '${device.ip ?? 'Unknown address'}\n'
+                          '${device.block == null ? 'Last used:' : 'Blocked. Last used:'} ${formatWhen(context, device.lastSeen)}',
+                        ),
+                        isThreeLine: true,
+                        trailing: !user.canManage
+                            ? null
+                            : TextButton(
+                                onPressed: () async {
+                                  final changed = device.block != null
+                                      ? await unblock(context, device.block!)
+                                      : await blockVisitor(context, device: true, value: device.device);
+                                  if (changed && context.mounted) await reload();
+                                },
+                                child: Text(device.block == null ? 'Block' : 'Unblock'),
+                              ),
+                      ),
+                  ],
+                ),
+              ),
+            ],
+            if (data.activities.isNotEmpty) ...[
+              const SizedBox(height: 24),
+              const SectionTitle('Recent activity'),
+              Card(
+                child: Column(
+                  children: [
+                    for (final activity in data.activities)
+                      ActivityTile(
+                        activity,
+                        showUser: false,
+                        onTap: () => Navigator.of(context).push(
+                          MaterialPageRoute<void>(builder: (_) => ActivityDetailScreen(id: activity.id)),
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+            ],
             const SizedBox(height: 24),
             const SectionTitle('Premium history'),
             if (data.events.isEmpty) const Text('None yet.'),

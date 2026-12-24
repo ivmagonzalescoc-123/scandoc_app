@@ -8,6 +8,7 @@ import '../widgets/glass.dart';
 import 'admin/admin_tab.dart';
 import 'documents_tab.dart';
 import 'profile_tab.dart';
+import 'terms_screen.dart';
 
 class HomeScreen extends StatefulWidget {
   const HomeScreen({super.key});
@@ -36,6 +37,7 @@ class _HomeScreenState extends State<HomeScreen> {
 
   @override
   Widget build(BuildContext context) {
+    if (context.select<MembershipStore, bool>((m) => m.mustAcceptTerms)) return const AgreeScreen();
     final isStaff = context.select<MembershipStore, bool>((m) => m.isStaff);
     // The Admin tab disappears if the role is taken away while it is open.
     final tab = isStaff || _tab < 2 ? _tab : 0;

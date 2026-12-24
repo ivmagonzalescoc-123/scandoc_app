@@ -3,10 +3,12 @@ import 'package:provider/provider.dart';
 
 import '../screens/auth_screen.dart';
 import '../screens/upgrade_screen.dart';
+import '../models.dart';
+import '../services/api.dart';
 import '../state/membership_store.dart';
 import '../theme.dart';
 
-export '../theme.dart' show premiumText;
+export '../theme.dart' show premiumButton, premiumText;
 
 const premiumColor = Brand.premium;
 
@@ -108,24 +110,106 @@ Future<bool> confirm(
   return result ?? false;
 }
 
-Future<String?> promptText(BuildContext context, {required String title, required String initial}) {
-  final controller = TextEditingController(text: initial)
-    ..selection = TextSelection(baseOffset: 0, extentOffset: initial.length);
-  return showDialog<String>(
-    context: context,
-    builder: (ctx) => AlertDialog(
-      title: Text(title),
-      content: TextField(
-        controller: controller,
-        autofocus: true,
-        onSubmitted: (v) => Navigator.pop(ctx, v),
-      ),
-      actions: [
-        TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
-        TextButton(onPressed: () => Navigator.pop(ctx, controller.text), child: const Text('Save')),
-      ],
-    ),
-  ).whenComplete(controller.dispose);
+Future<String?> promptText(
+  BuildContext context, {
+  required String title,
+  required String initial,
+  bool multiline = false,
+}) =>
+    showDialog<String>(context: context, builder: (_) => _TextPrompt(title, initial, multiline));
+
+class _TextPrompt extends StatefulWidget {
+  const _TextPrompt(this.title, this.initial, this.multiline);
+
+  final String title, initial;
+  final bool multiline;
+
+  @override
+  State<_TextPrompt> createState() => _TextPromptState();
+}
+
+class _TextPromptState extends State<_TextPrompt> {
+  late final _controller = TextEditingController(text: widget.initial)
+    ..selection = TextSelection(baseOffset: 0, extentOffset: widget.initial.length);
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+        title: Text(widget.title),
+        content: TextField(
+          controller: _controller,
+          autofocus: true,
+          minLines: 1,
+          maxLines: widget.multiline ? 5 : 1,
+          textCapitalization: widget.multiline ? TextCapitalization.sentences : TextCapitalization.none,
+          onSubmitted: widget.multiline ? null : (v) => Navigator.pop(context, v),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
+          TextButton(onPressed: () => Navigator.pop(context, _controller.text), child: const Text('Save')),
+        ],
+      );
+}
+
+/// Asks for a first and last name. Returns null if cancelled or unchanged.
+Future<FullName?> promptName(BuildContext context, ApiUser user) =>
+    showDialog<FullName>(context: context, builder: (_) => _NamePrompt(user));
+
+class _NamePrompt extends StatefulWidget {
+  const _NamePrompt(this.user);
+
+  final ApiUser user;
+
+  @override
+  State<_NamePrompt> createState() => _NamePromptState();
+}
+
+class _NamePromptState extends State<_NamePrompt> {
+  late final _first = TextEditingController(text: widget.user.firstName ?? widget.user.name);
+  late final _last = TextEditingController(text: widget.user.lastName ?? '');
+
+  @override
+  void dispose() {
+    _first.dispose();
+    _last.dispose();
+    super.dispose();
+  }
+
+  FullName get _name => (first: _first.text.trim(), last: _last.text.trim());
+
+  bool get _canSave =>
+      _name.first.isNotEmpty &&
+      _name.last.isNotEmpty &&
+      _name != (first: widget.user.firstName ?? '', last: widget.user.lastName ?? '');
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+        title: const Text('Name'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            for (final (label, controller) in [('First name', _first), ('Last name', _last)])
+              Padding(
+                padding: const EdgeInsets.only(top: 12),
+                child: TextField(
+                  controller: controller,
+                  decoration: InputDecoration(labelText: label),
+                  textCapitalization: TextCapitalization.words,
+                  onChanged: (_) => setState(() {}),
+                ),
+              ),
+          ],
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
+          TextButton(onPressed: _canSave ? () => Navigator.pop(context, _name) : null, child: const Text('Save')),
+        ],
+      );
 }
 
 /// A password box with a button to show what was typed.
@@ -202,19 +286,6 @@ Future<T> withProgress<T>(BuildContext context, String label, Future<T> Function
   }
 }
 
-/// Asks for a voucher code and adds its Premium to the account.
-Future<void> redeemVoucher(BuildContext context) async {
-  final membership = context.read<MembershipStore>();
-  final code = await promptText(context, title: 'Voucher code', initial: '');
-  if (code == null || code.trim().isEmpty || !context.mounted) return;
-  try {
-    await withProgress(context, 'Checking the voucher…', () => membership.redeemVoucher(code));
-    if (context.mounted) showMessage(context, 'Voucher added', 'You’re on Premium. Enjoy!');
-  } catch (e) {
-    if (context.mounted) showMessage(context, 'Could not use this voucher', '$e');
-  }
-}
-
 void openUpgradeOrLogin(BuildContext context) {
   final loggedIn = context.read<MembershipStore>().user != null;
   Navigator.of(context).push(
@@ -228,7 +299,10 @@ void openUpgradeOrLogin(BuildContext context) {
 /// Runs [action] for premium members; otherwise leads to login and/or the plans.
 void requirePremium(BuildContext context, String feature, VoidCallback action) async {
   final membership = context.read<MembershipStore>();
-  if (membership.hasFullAccess) return action();
+  if (membership.hasFullAccess) {
+    membership.notePremiumUse();
+    return action();
+  }
   final loggedIn = membership.user != null;
   final go = await confirm(
     context,

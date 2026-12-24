@@ -13,7 +13,7 @@ import '../services/api.dart';
 
 /// The app works fully offline. The network is only used to sign up, log in,
 /// upgrade, and re-check the account. The last known account is cached on the
-/// device, so Premium keeps working offline until its paid period ends.
+/// device, encrypted, so Premium keeps working offline until its paid period ends.
 class MembershipStore extends ChangeNotifier {
   MembershipStore(this._api, this._prefs, this._token, this._user, this._syncedAt) {
     final avatar = _prefs.getString(_avatarKey);
@@ -21,15 +21,20 @@ class MembershipStore extends ChangeNotifier {
       _avatar = base64Decode(avatar);
       _avatarVersion = _prefs.getString(_avatarVersionKey);
     }
+    _api.shareDevice = _user?.termsAccepted ?? false;
+    _api.premiumUses = _prefs.getInt(_premiumUsesKey) ?? 0;
     _lifecycle = AppLifecycleListener(onResume: refresh);
     refresh();
   }
 
   static const _tokenKey = 'scandoc.token';
-  static const _userKey = 'scandoc.user.v1';
-  static const _syncedKey = 'scandoc.syncedAt';
+  static const _accountKey = 'scandoc.account';
+  // Until version 0.1 these were in the preferences, readable as plain text.
+  static const _oldUserKey = 'scandoc.user.v1';
+  static const _oldSyncedKey = 'scandoc.syncedAt';
   static const _avatarKey = 'scandoc.avatar';
   static const _avatarVersionKey = 'scandoc.avatarVersion';
+  static const _premiumUsesKey = 'scandoc.premiumUses';
   static const _secure = FlutterSecureStorage();
 
   final Api _api;
@@ -47,8 +52,12 @@ class MembershipStore extends ChangeNotifier {
   /// The profile photo, kept on the device so it shows offline.
   Uint8List? get avatar => _avatar;
 
-  /// Has a paid membership.
-  bool get isPremium => _user?.isPremium ?? false;
+  /// Has a paid membership. Setting the phone's clock back does not make an
+  /// ended one last longer; a day of difference can be an honest mistake.
+  bool get isPremium => (_user?.isPremium ?? false) && !_clockTurnedBack;
+
+  bool get _clockTurnedBack =>
+      _syncedAt != null && DateTime.now().isBefore(_syncedAt!.subtract(const Duration(days: 1)));
 
   /// Is an admin or moderator.
   bool get isStaff => _user?.isStaff ?? false;
@@ -56,15 +65,35 @@ class MembershipStore extends ChangeNotifier {
   /// Has every Premium feature.
   bool get hasFullAccess => freeForAll || isPremium || isStaff;
 
+  /// Counts the use of a Premium tool. The server compares it with who has
+  /// Premium, to find changed copies of the app.
+  void notePremiumUse() {
+    if (_user == null || freeForAll) return;
+    _prefs.setInt(_premiumUsesKey, ++_api.premiumUses);
+  }
+
+  /// Whether to ask the user to agree to the Terms and Privacy Policy.
+  bool get mustAcceptTerms => _user != null && !_user!.termsAccepted;
+
   /// When the account was last confirmed with the server.
   DateTime? get syncedAt => _syncedAt;
 
   static Future<MembershipStore> load(Api api) async {
     final prefs = await SharedPreferences.getInstance();
     final token = await _secure.read(key: _tokenKey);
-    final cached = prefs.getString(_userKey);
-    final synced = prefs.getInt(_syncedKey);
-    final user = token != null && cached != null ? ApiUser.fromJson(jsonDecode(cached) as Map<String, dynamic>) : null;
+    final account = await _secure.read(key: _accountKey);
+    var cached = account == null ? null : jsonDecode(account) as Map<String, dynamic>;
+    final old = prefs.getString(_oldUserKey);
+    if (old != null) {
+      if (cached == null && token != null) {
+        cached = {'user': jsonDecode(old), 'synced_at': prefs.getInt(_oldSyncedKey)};
+        await _secure.write(key: _accountKey, value: jsonEncode(cached));
+      }
+      await prefs.remove(_oldUserKey);
+      await prefs.remove(_oldSyncedKey);
+    }
+    final synced = cached?['synced_at'] as int?;
+    final user = token != null && cached != null ? ApiUser.fromJson(cached['user'] as Map<String, dynamic>) : null;
     return MembershipStore(
       api,
       prefs,
@@ -84,10 +113,13 @@ class MembershipStore extends ChangeNotifier {
     _token = token;
     _user = user;
     _syncedAt = DateTime.now();
+    _api.shareDevice = user.termsAccepted;
     notifyListeners();
     await _secure.write(key: _tokenKey, value: token);
-    await _prefs.setString(_userKey, jsonEncode(user.toJson()));
-    await _prefs.setInt(_syncedKey, _syncedAt!.millisecondsSinceEpoch);
+    await _secure.write(
+      key: _accountKey,
+      value: jsonEncode({'user': user.toJson(), 'synced_at': _syncedAt!.millisecondsSinceEpoch}),
+    );
   }
 
   Future<void> _clearSession() async {
@@ -96,10 +128,12 @@ class MembershipStore extends ChangeNotifier {
     _avatar = null;
     _avatarVersion = null;
     _syncedAt = null;
+    _api.shareDevice = false;
+    _api.premiumUses = 0;
     notifyListeners();
+    await _prefs.remove(_premiumUsesKey);
     await _secure.delete(key: _tokenKey);
-    await _prefs.remove(_userKey);
-    await _prefs.remove(_syncedKey);
+    await _secure.delete(key: _accountKey);
     await _prefs.remove(_avatarKey);
     await _prefs.remove(_avatarVersionKey);
   }
@@ -155,11 +189,23 @@ class MembershipStore extends ChangeNotifier {
     return res.user;
   }
 
-  Future<ApiUser> signUp(String name, String email, String password) async {
-    final res = await _api.register(name.trim(), email.trim().toLowerCase(), password, _deviceName);
+  /// Creates the account, or returns the sign-up that waits for a code.
+  Future<({ApiUser? user, PendingSignUp? pending})> signUp(SignUpDetails details) async {
+    final (:account, :pending) = await _api.register(details, _deviceName);
+    if (account != null) await _saveSession(account.token, account.user);
+    return (user: account?.user, pending: pending);
+  }
+
+  Future<PendingSignUp> resendCode(PendingSignUp signUp) async =>
+      (await _api.register(signUp.details, _deviceName)).pending!;
+
+  Future<ApiUser> verifySignUp(PendingSignUp signUp, String code) async {
+    final res = await _api.verify(signUp.token, code, _deviceName);
     await _saveSession(res.token, res.user);
     return res.user;
   }
+
+  Future<void> acceptTerms() => _withToken(_api.acceptTerms);
 
   Future<void> signOut() async {
     final token = _token;
@@ -195,7 +241,7 @@ class MembershipStore extends ChangeNotifier {
     if (_token == token) await _saveSession(token, user);
   }
 
-  Future<void> updateName(String name) => _withToken((t) => _api.updateName(t, name.trim()));
+  Future<void> updateName(FullName name) => _withToken((t) => _api.updateName(t, name));
   Future<void> changePassword(String current, String password) =>
       call((api, token) => api.changePassword(token, current, password));
 
@@ -205,7 +251,6 @@ class MembershipStore extends ChangeNotifier {
     if (_user != null) await _setAvatar(jpeg, _user!.avatarVersion);
   }
 
-  Future<void> upgrade(String period) => _withToken((t) => _api.subscribe(t, period));
   Future<void> redeemVoucher(String code) => _withToken((t) => _api.redeemVoucher(t, code.trim()));
   Future<void> cancel() => _withToken(_api.cancelSubscription);
 }

@@ -62,7 +62,7 @@ class _UsersScreenState extends State<UsersScreen> {
             child: TextField(
               decoration: const InputDecoration(
                 prefixIcon: Icon(Icons.search),
-                hintText: 'Name or email',
+                hintText: 'Name, email or mobile number',
               ),
               autocorrect: false,
               onChanged: _onSearch,
@@ -133,14 +133,16 @@ class AddUserScreen extends StatefulWidget {
 }
 
 class _AddUserScreenState extends State<AddUserScreen> {
-  final _name = TextEditingController();
+  final _first = TextEditingController();
+  final _last = TextEditingController();
   final _email = TextEditingController();
   final _password = TextEditingController();
   String _role = 'moderator';
 
   @override
   void dispose() {
-    _name.dispose();
+    _first.dispose();
+    _last.dispose();
     _email.dispose();
     _password.dispose();
     super.dispose();
@@ -151,7 +153,7 @@ class _AddUserScreenState extends State<AddUserScreen> {
       context,
       'Creating the account…',
       (api, token) =>
-          api.createUser(token, name: _name.text, email: _email.text, password: _password.text, role: _role),
+          api.createUser(token, name: (first: _first.text.trim(), last: _last.text.trim()), email: _email.text, password: _password.text, role: _role),
     );
     if (created != null && mounted) Navigator.of(context).pop(true);
   }
@@ -162,12 +164,14 @@ class _AddUserScreenState extends State<AddUserScreen> {
         body: ListView(
           padding: const EdgeInsets.all(16),
           children: [
-            TextField(
-              controller: _name,
-              decoration: const InputDecoration(labelText: 'Name'),
-              textCapitalization: TextCapitalization.words,
-            ),
-            const SizedBox(height: 12),
+            for (final (label, controller) in [('First name', _first), ('Last name', _last)]) ...[
+              TextField(
+                controller: controller,
+                decoration: InputDecoration(labelText: label),
+                textCapitalization: TextCapitalization.words,
+              ),
+              const SizedBox(height: 12),
+            ],
             TextField(
               controller: _email,
               decoration: const InputDecoration(labelText: 'Email'),
@@ -178,9 +182,9 @@ class _AddUserScreenState extends State<AddUserScreen> {
             TextField(
               controller: _password,
               obscureText: true,
-              decoration: const InputDecoration(
+              decoration: InputDecoration(
                 labelText: 'Password',
-                helperText: 'At least 8 characters. Give it to this person privately.',
+                helperText: 'At least ${_role == 'user' ? 8 : 12} characters. Give it to this person privately.',
               ),
             ),
             const SizedBox(height: 16),

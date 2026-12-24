@@ -93,11 +93,20 @@ class _AdminLoaderState<T> extends State<AdminLoader<T>> {
 /// A list that loads the next page when scrolled near its end. Give it a new
 /// key to start over, for example when a filter changes.
 class PagedListView<T> extends StatefulWidget {
-  const PagedListView({super.key, required this.load, required this.itemBuilder, required this.empty});
+  const PagedListView({
+    super.key,
+    required this.load,
+    required this.itemBuilder,
+    required this.empty,
+    this.cards = true,
+  });
 
   final Future<PagedList<T>> Function(Api api, String token, int page) load;
   final Widget Function(BuildContext context, T item, Future<void> Function() reload) itemBuilder;
   final String empty;
+
+  /// Puts every item on a card.
+  final bool cards;
 
   @override
   State<PagedListView<T>> createState() => _PagedListViewState<T>();
@@ -164,9 +173,10 @@ class _PagedListViewState<T> extends State<PagedListView<T>> {
           itemCount: _items.length + 1,
           itemBuilder: (context, i) {
             if (i < _items.length) {
+              final item = widget.itemBuilder(context, _items[i], _reload);
               return Padding(
-                padding: const EdgeInsets.only(bottom: 8),
-                child: Card(child: widget.itemBuilder(context, _items[i], _reload)),
+                padding: EdgeInsets.only(bottom: widget.cards ? 8 : 14),
+                child: widget.cards ? Card(child: item) : item,
               );
             }
             if (_error != null) return LoadError(_error!, onRetry: _items.isEmpty ? _reload : _next);

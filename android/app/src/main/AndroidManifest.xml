@@ -6,7 +6,10 @@
     <uses-permission android:name="android.permission.INTERNET"/>
     <!-- Saving pictures to the gallery on Android 10 and older. -->
     <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="29"/>
+    <!-- No backups: scans, signatures and the account stay on this phone, and
+         can't be copied off it or put back changed over USB. -->
     <application
+        android:allowBackup="false"
         android:requestLegacyExternalStorage="true"
         android:label="ScanDoc"
         android:name="${applicationName}"
@@ -35,6 +38,10 @@
         </activity>
         <!-- Don't delete the meta-data below.
              This is used by the Flutter tool to generate GeneratedPluginRegistrant.java -->
+        <!-- Lets Google Play services fetch the QR code scanner early. -->
+        <meta-data
+            android:name="com.google.mlkit.vision.DEPENDENCIES"
+            android:value="barcode_ui" />
         <meta-data
             android:name="flutterEmbedding"
             android:value="2" />

@@ -119,8 +119,15 @@ void main() {
   testWidgets('upgrade prompts', (tester) async {
     await pump(tester, const HomeScreen());
     expect(find.text('Upgrade'), freeForAll ? findsNothing : findsOneWidget);
-    // Importing a PDF is free; only joining PDFs is not.
-    expect(find.byIcon(Icons.lock), findsNothing);
+    // Importing a PDF is free; of the scan modes, book and whiteboard are not.
+    expect(find.byIcon(Icons.lock), freeForAll ? findsNothing : findsNWidgets(2));
+    if (!freeForAll) {
+      await tester.tap(find.text('Book'));
+      await tester.pumpAndSettle();
+      expect(find.text('Premium feature'), findsOneWidget);
+      await tester.tap(find.text('Not now'));
+      await tester.pumpAndSettle();
+    }
 
     await tester.tap(find.text('Profile'));
     await tester.pump(const Duration(seconds: 1));

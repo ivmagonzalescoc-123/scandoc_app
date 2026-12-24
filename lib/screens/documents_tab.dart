@@ -1,16 +1,20 @@
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../config.dart';
 import '../models.dart';
+import '../services/code_scanner.dart';
 import '../services/scanner.dart';
 import '../state/documents_store.dart';
 import '../state/membership_store.dart';
 import '../theme.dart';
 import '../widgets/common.dart';
 import '../widgets/document_actions.dart';
+import '../widgets/glass.dart';
 import '../widgets/paper_preview.dart';
 import 'document_screen.dart';
 import 'page_editor_screen.dart';
@@ -33,6 +37,21 @@ Future<List<String>> runScanner(BuildContext context, ScanMode mode) async {
   return [];
 }
 
+/// Scans that are set up for one kind of thing.
+enum CaptureMode {
+  idCard('ID card', Icons.badge_outlined),
+  receipt('Receipt', Icons.receipt_long_outlined),
+  code('QR code', Icons.qr_code_scanner),
+  book('Book', Icons.auto_stories_outlined, isFree: false),
+  whiteboard('Whiteboard', Icons.co_present_outlined, isFree: false);
+
+  const CaptureMode(this.label, this.icon, {this.isFree = true});
+
+  final String label;
+  final IconData icon;
+  final bool isFree;
+}
+
 class DocumentsTab extends StatefulWidget {
   const DocumentsTab({super.key});
 
@@ -43,12 +62,116 @@ class DocumentsTab extends StatefulWidget {
 class _DocumentsTabState extends State<DocumentsTab> {
   bool _busy = false;
 
-  Future<void> _scan(ScanMode mode) async {
+  Future<void> _scan(ScanMode mode) => _capture(
+        () => runScanner(context, mode),
+        (store, images) => store.createFromScan(images),
+      );
+
+  void _start(CaptureMode mode) {
+    void run() => switch (mode) {
+          CaptureMode.code => _scanCode(),
+          CaptureMode.idCard => _capture(_scanCard, (store, sides) => store.createFromCard(sides)),
+          CaptureMode.book => _capture(
+              () => runScanner(context, ScanMode.batch),
+              (store, images) => store.createFromBook(images),
+            ),
+          CaptureMode.receipt => _capture(
+              () => runScanner(context, ScanMode.batch),
+              (store, images) => store.createFromScan(images, kind: 'Receipt', filter: PageFilter.blackWhite),
+            ),
+          CaptureMode.whiteboard => _capture(
+              () => runScanner(context, ScanMode.batch),
+              (store, images) => store.createFromScan(images, kind: 'Whiteboard', filter: PageFilter.vivid),
+            ),
+        };
+    mode.isFree ? run() : requirePremium(context, '${mode.label} scanning', run);
+  }
+
+  /// The front, then the back if there is one.
+  Future<List<String>> _scanCard() async {
+    final front = await runScanner(context, ScanMode.single);
+    if (front.isEmpty || !mounted) return front;
+    final more = await confirm(
+      context,
+      title: 'Now turn the card over',
+      body: 'Both sides go on one page.',
+      action: 'Scan the back',
+      cancel: 'Front only',
+    );
+    return !more || !mounted ? front : [...front, ...await runScanner(context, ScanMode.single)];
+  }
+
+  Future<void> _scanCode() async {
+    final String? code;
+    try {
+      code = await scanCode();
+    } on PlatformException catch (e) {
+      if (mounted) {
+        showMessage(
+          context,
+          'The code scanner could not start',
+          'Google Play services may still be downloading it. Check your internet connection and try again in a '
+              'minute.${e.message == null ? '' : '\n\n${e.message}'}',
+        );
+      }
+      return;
+    }
+    if (code == null || !mounted) return;
+    if (code.isEmpty) return showMessage(context, 'Could not read this code', 'It holds data that is not text.');
+    final text = code;
+    final link = webLink(text);
+    await showGlassSheet<void>(
+      context,
+      title: link == null ? 'Code scanned' : 'Link scanned',
+      builder: (sheet) => [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(20, 4, 20, 8),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Card(child: Padding(padding: const EdgeInsets.all(16), child: SelectableText(text))),
+              const SizedBox(height: 12),
+              if (link != null) ...[
+                Text(
+                  'Goes to ${link.host}. Only open it if you trust where the code came from.',
+                  style: TextStyle(color: Theme.of(sheet).colorScheme.onSurfaceVariant),
+                ),
+                const SizedBox(height: 12),
+                FilledButton.icon(
+                  onPressed: () {
+                    Navigator.pop(sheet);
+                    launchUrl(link, mode: LaunchMode.externalApplication);
+                  },
+                  icon: const Icon(Icons.open_in_new),
+                  label: const Text('Open link'),
+                ),
+                const SizedBox(height: 8),
+              ],
+              OutlinedButton.icon(
+                onPressed: () {
+                  Navigator.pop(sheet);
+                  Clipboard.setData(ClipboardData(text: text));
+                  ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Copied')));
+                },
+                icon: const Icon(Icons.copy),
+                label: const Text('Copy'),
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  Future<void> _capture(
+    Future<List<String>> Function() scan,
+    Future<ScanDocument> Function(DocumentsStore store, List<String> images) save,
+  ) async {
     setState(() => _busy = true);
     try {
-      final images = await runScanner(context, mode);
+      final images = await scan();
       if (images.isEmpty || !mounted) return;
-      final doc = await context.read<DocumentsStore>().createFromScan(images);
+      final doc = await save(context.read<DocumentsStore>(), images);
       await cleanScannerCache();
       if (mounted) _open(doc, edit: true);
     } catch (e) {
@@ -77,14 +200,14 @@ class _DocumentsTabState extends State<DocumentsTab> {
 
   Future<void> _importPdf() async {
     try {
-      final pages = await pickAndRenderPdf();
-      if (pages == null || pages.isEmpty || !mounted) return;
+      final picked = await pickPdfs();
+      if (picked.isEmpty || !mounted) return;
       final store = context.read<DocumentsStore>();
-      final doc = await withProgress(context, 'Adding ${pages.length} pages…', () async {
-        final doc = await store.createFromScan(const []);
-        await store.appendRenderedPages(doc.id, pages);
-        return doc;
-      });
+      final doc = await withProgress(
+        context,
+        'Importing the PDF…',
+        () => store.createFromPdf(renderPdf(picked.single.bytes)),
+      );
       if (mounted) _open(doc);
     } catch (_) {
       if (mounted) {
@@ -158,6 +281,20 @@ class _DocumentsTabState extends State<DocumentsTab> {
                     ),
                   ],
                 ),
+                const SizedBox(height: 16),
+                Row(
+                  children: [
+                    for (final mode in CaptureMode.values)
+                      if (mode != CaptureMode.code || canScanCodes)
+                        Expanded(
+                          child: _ModeButton(
+                            mode,
+                            locked: !mode.isFree && !membership.hasFullAccess,
+                            onTap: _busy ? null : () => _start(mode),
+                          ),
+                        ),
+                  ],
+                ),
                 if (_busy)
                   const Padding(
                     padding: EdgeInsets.only(top: 16),
@@ -165,7 +302,7 @@ class _DocumentsTabState extends State<DocumentsTab> {
                       children: [
                         SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2)),
                         SizedBox(width: 12),
-                        Text('Scanning…'),
+                        Text('Working on your scan…'),
                       ],
                     ),
                   ),
@@ -334,6 +471,54 @@ class _BedButton extends StatelessWidget {
                 ),
               ],
             ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _ModeButton extends StatelessWidget {
+  const _ModeButton(this.mode, {required this.locked, required this.onTap});
+
+  final CaptureMode mode;
+  final bool locked;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Semantics(
+      button: true,
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(16),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 2),
+          child: Column(
+            children: [
+              Stack(
+                clipBehavior: Clip.none,
+                children: [
+                  Container(
+                    width: 50,
+                    height: 50,
+                    decoration: BoxDecoration(
+                      color: GlassStyle.of(context).fill,
+                      borderRadius: BorderRadius.circular(16),
+                      border: Border.all(color: GlassStyle.of(context).edge),
+                    ),
+                    child: Icon(mode.icon, color: scheme.primary),
+                  ),
+                  if (locked) const Positioned(top: -4, right: -4, child: PremiumLock()),
+                ],
+              ),
+              const SizedBox(height: 6),
+              FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Text(mode.label, style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w500)),
+              ),
+            ],
           ),
         ),
       ),

@@ -1,4 +1,5 @@
 import 'dart:math' as math;
+import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:image/image.dart' as img;
@@ -81,6 +82,59 @@ void main() {
       expect(blank(out), greaterThan(235), reason: '$f');
       expect(darkest(out), lessThan(70), reason: '$f');
     }
+  });
+
+  test('filters even out a bright glare spot and keep the text in it', () {
+    final page = img.Image(width: 600, height: 800);
+    for (final p in page) {
+      final d = math.sqrt(math.pow(p.x - 300, 2) + math.pow(p.y - 400, 2));
+      final light = 0.62 + 0.36 * math.exp(-d * d / 30000);
+      final v = (p.y % 40 < 6 && p.x % 50 < 34 ? 70 : 250) * light;
+      p.setRgb(v, v, v);
+    }
+    expect(page.getPixel(290, 380).r - page.getPixel(40, 20).r, greaterThan(60));
+    final out = applyEdits(page, const PageEdits(filter: PageFilter.enhance));
+    expect(out.getPixel(290, 380).r, closeTo(out.getPixel(40, 20).r, 12));
+    expect(out.getPixel(310, 402).r, lessThan(90));
+  });
+
+  test('sharpening makes the edge of a letter steeper', () {
+    final page = img.Image(width: 60, height: 60);
+    for (final p in page) {
+      final v = p.x < 28 ? 90 : p.x > 32 ? 180 : 90 + (p.x - 27) * 15;
+      p.setRgb(v, v, v);
+    }
+    num step(img.Image i) => i.getPixel(33, 30).r - i.getPixel(27, 30).r;
+    expect(step(applyEdits(page, const PageEdits(sharpness: 100))), greaterThan(step(page) + 8));
+    expect(applyEdits(page, const PageEdits(sharpness: 100)).getPixel(5, 30).r, 90);
+  });
+
+  test('both sides of a card go on one A4 page at their real size', () {
+    Uint8List card(int r, int b) => img.encodePng(img.Image(width: 860, height: 540)..clear(img.ColorRgb8(r, 0, b)));
+    final page = img.decodeJpg(composeCard([card(255, 0), card(0, 255)]))!;
+    expect(page.width / page.height, closeTo(210 / 297, 0.001));
+    final middle = [for (var y = 0; y < page.height; y++) page.getPixel(page.width ~/ 2, y)];
+    final red = middle.where((p) => p.r > 200 && p.b < 60).length, blue = middle.where((p) => p.b > 200 && p.r < 60).length;
+    expect(red / page.height * 297, closeTo(54, 1));
+    expect(blue, closeTo(red, 3));
+    expect(page.getPixel(page.width ~/ 2, page.height - 5).luminance, greaterThan(250));
+  });
+
+  test('a book is cut at its fold, or in the middle without a clear one', () {
+    img.Image book(double? fold, {int w = 1000, int h = 700}) {
+      final page = img.Image(width: w, height: h);
+      for (final p in page) {
+        final d = fold == null ? 1e9 : (p.x - fold * w).abs();
+        final v = 225 - 110 * math.exp(-d / 9) - (p.y % 30 < 6 && (p.x + p.y ~/ 30 * 7) % 20 < 12 ? 120 : 0);
+        p.setRgb(v, v, v);
+      }
+      return page;
+    }
+
+    expect(findFold(book(0.46)), closeTo(0.46, 0.006));
+    expect(findFold(book(0.55)), closeTo(0.55, 0.006));
+    expect(findFold(book(null)), 0.5);
+    expect(findFold(book(0.5, w: 700, h: 1000)), isNull);
   });
 
   test('colour survives Enhance and is removed by Grayscale', () {

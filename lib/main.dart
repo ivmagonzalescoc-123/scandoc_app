@@ -3,6 +3,7 @@ import 'package:provider/provider.dart';
 
 import 'screens/home_screen.dart';
 import 'services/api.dart';
+import 'services/device.dart';
 import 'services/storage.dart';
 import 'state/documents_store.dart';
 import 'state/membership_store.dart';
@@ -14,7 +15,7 @@ Future<void> main() async {
   // so the app opens straight into its offline state.
   final storage = await Storage.open();
   final documents = await DocumentsStore.load(storage);
-  final membership = await MembershipStore.load(Api());
+  final membership = await MembershipStore.load(Api(device: await deviceHeaders()));
 
   runApp(
     MultiProvider(

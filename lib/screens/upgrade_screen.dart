@@ -6,13 +6,14 @@ import '../state/membership_store.dart';
 import '../theme.dart';
 import '../widgets/common.dart';
 import '../widgets/glass.dart';
+import '../widgets/voucher.dart';
 import 'auth_screen.dart';
 
-/// Placeholder prices. With real in-app purchases, read prices from the store
-/// so they match the user's country and currency.
+/// What a voucher costs. A year is 12 months at the monthly price, less 20%.
+/// Keep `config/membership.php` in the API in step.
 const _plans = [
-  (id: 'monthly', title: 'Monthly', price: '\$4.99 / month', note: 'Cancel anytime'),
-  (id: 'yearly', title: 'Yearly', price: '\$39.99 / year', note: 'Save 33%'),
+  (id: 'monthly', title: 'Monthly', price: '₱149 / month', note: 'No automatic renewal'),
+  (id: 'yearly', title: 'Yearly', price: '₱1,430 / year', note: 'Save 20%'),
 ];
 
 const _features = [
@@ -20,12 +21,15 @@ const _features = [
   ('Automatic edge detection', true),
   ('Crop, rotate and delete pages', true),
   ('Black and white filter', true),
+  ('ID card, receipt and QR code scanning', true),
   ('Import a PDF', true),
   ('Download and share as pictures', true),
   ('PDFs with searchable text', true),
   ('No watermark, without ads', false),
-  ('Enhance, Vivid, Lighten and Grayscale', false),
-  ('Brightness and contrast', false),
+  ('Draw, highlight, type and sign without ads', false),
+  ('Magic color, Vivid, Lighten and Grayscale', false),
+  ('Book and whiteboard scanning', false),
+  ('Brightness, contrast and sharpness', false),
   ('Reorder pages, cut into a new document', false),
   ('Join several PDFs and scans into one', false),
 ];
@@ -39,28 +43,6 @@ class UpgradeScreen extends StatefulWidget {
 
 class _UpgradeScreenState extends State<UpgradeScreen> {
   String _choice = 'yearly';
-  bool _busy = false;
-
-  Future<void> _subscribe() async {
-    setState(() => _busy = true);
-    try {
-      await context.read<MembershipStore>().upgrade(_choice);
-      if (!mounted) return;
-      await showDialog<void>(
-        context: context,
-        builder: (ctx) => AlertDialog(
-          title: const Text('Welcome to Premium'),
-          content: const Text('Every tool is unlocked and your PDFs no longer have a watermark.'),
-          actions: [TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('OK'))],
-        ),
-      );
-      if (mounted) Navigator.of(context).pop();
-    } catch (e) {
-      if (mounted) showMessage(context, 'Upgrade failed', '$e');
-    } finally {
-      if (mounted) setState(() => _busy = false);
-    }
-  }
 
   @override
   Widget build(BuildContext context) {
@@ -140,65 +122,67 @@ class _UpgradeScreenState extends State<UpgradeScreen> {
               ),
             )
           else ...[
-            Row(
-              children: [
-                for (final p in _plans) ...[
-                  if (p != _plans.first) const SizedBox(width: 12),
-                  Expanded(
-                    child: InkWell(
-                      onTap: () => setState(() => _choice = p.id),
-                      borderRadius: BorderRadius.circular(18),
-                      child: Container(
-                        padding: const EdgeInsets.all(16),
-                        decoration: BoxDecoration(
-                          color: GlassStyle.of(context).fill,
-                          borderRadius: BorderRadius.circular(18),
-                          border: Border.all(
-                            color: _choice == p.id ? premiumColor : theme.colorScheme.outlineVariant,
-                            width: _choice == p.id ? 2 : 1,
-                          ),
-                        ),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(p.title, style: const TextStyle(fontWeight: FontWeight.w600)),
-                            const SizedBox(height: 4),
-                            Text(p.price, style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w800)),
-                            const SizedBox(height: 4),
-                            Text(
-                              p.note,
-                              style: TextStyle(
-                                fontSize: 13,
-                                fontWeight: FontWeight.w600,
-                                color: _choice == p.id ? premiumText(context) : muted,
-                              ),
+            IntrinsicHeight(
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  for (final p in _plans) ...[
+                    if (p != _plans.first) const SizedBox(width: 12),
+                    Expanded(
+                      child: InkWell(
+                        onTap: () => setState(() => _choice = p.id),
+                        borderRadius: BorderRadius.circular(18),
+                        child: Container(
+                          padding: const EdgeInsets.all(16),
+                          decoration: BoxDecoration(
+                            color: GlassStyle.of(context).fill,
+                            borderRadius: BorderRadius.circular(18),
+                            border: Border.all(
+                              color: _choice == p.id ? premiumColor : theme.colorScheme.outlineVariant,
+                              width: _choice == p.id ? 2 : 1,
                             ),
-                          ],
+                          ),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(p.title, style: const TextStyle(fontWeight: FontWeight.w600)),
+                              const SizedBox(height: 4),
+                              Text(p.price, style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w800)),
+                              const SizedBox(height: 4),
+                              Text(
+                                p.note,
+                                style: TextStyle(
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w600,
+                                  color: _choice == p.id ? premiumText(context) : muted,
+                                ),
+                              ),
+                            ],
+                          ),
                         ),
                       ),
                     ),
-                  ),
+                  ],
                 ],
-              ],
+              ),
+            ),
+            const SizedBox(height: 12),
+            Text(
+              'Yearly promo: ₱1,430 instead of ₱1,788. That is 20% less than paying ₱149 every month.',
+              textAlign: TextAlign.center,
+              style: TextStyle(fontWeight: FontWeight.w600, color: premiumText(context)),
             ),
             const SizedBox(height: 16),
             if (user != null) ...[
               FilledButton.icon(
-                onPressed: _busy ? null : _subscribe,
-                style: FilledButton.styleFrom(backgroundColor: const Color(0xFFB45309)),
-                icon: _busy
-                    ? const SizedBox(
-                        width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
-                    : const Icon(Icons.workspace_premium),
-                label: const Text('Subscribe'),
-              ),
-              TextButton(
-                onPressed: _busy ? null : () => redeemVoucher(context),
-                child: const Text('I have a voucher'),
+                onPressed: () => redeemVoucher(context, plan: _plans.firstWhere((p) => p.id == _choice).title),
+                style: premiumButton,
+                icon: const Icon(Icons.confirmation_number_outlined),
+                label: const Text('Get Premium with a voucher'),
               ),
               const SizedBox(height: 8),
               Text(
-                'Signed in as ${user.email}. Upgrading needs an internet connection. After that, Premium works offline.',
+                'Signed in as ${user.email}. Using a voucher needs an internet connection. After that, Premium works offline.',
                 textAlign: TextAlign.center,
                 style: TextStyle(fontSize: 12, color: muted),
               ),
@@ -210,7 +194,7 @@ class _UpgradeScreenState extends State<UpgradeScreen> {
                     builder: (_) => const AuthScreen(thenUpgrade: true),
                   ),
                 ),
-                style: FilledButton.styleFrom(backgroundColor: const Color(0xFFB45309)),
+                style: premiumButton,
                 icon: const Icon(Icons.workspace_premium),
                 label: const Text('Log in or sign up to upgrade'),
               ),

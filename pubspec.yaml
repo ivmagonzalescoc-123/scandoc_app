@@ -1,7 +1,7 @@
 name: scandoc
 description: "A new Flutter project."
 publish_to: 'none'
-version: 0.1.0+1
+version: 0.2.0+2
 
 environment:
   sdk: ^3.13.5
@@ -23,6 +23,7 @@ dependencies:
   share_plus: ^13.3.1
   shared_preferences: ^2.5.6
   unity_ads_plugin: ^0.7.0
+  url_launcher: ^6.3.3
   vector_math: ^2.4.4
 
 dev_dependencies:

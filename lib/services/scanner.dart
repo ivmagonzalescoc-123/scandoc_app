@@ -76,22 +76,23 @@ Future<Uint8List> squarePhoto(Uint8List photo, {int size = 256}) async {
   );
 }
 
-/// Lets the user pick a PDF, or [several], and renders each page to a PNG image,
-/// so imported pages can be previewed, rotated and reordered like scans.
-/// Returns null if the user cancelled.
-Future<List<Uint8List>?> pickAndRenderPdf({bool several = false}) async {
+typedef PickedPdf = ({String name, Uint8List bytes});
+
+/// Lets the user pick a PDF, or [several]. Returns an empty list if the user
+/// cancelled.
+Future<List<PickedPdf>> pickPdfs({bool several = false}) async {
   const extensions = ['pdf'];
   final picked = several
       ? await FilePicker.pickFiles(type: FileType.custom, allowedExtensions: extensions)
       : [?await FilePicker.pickFile(type: FileType.custom, allowedExtensions: extensions)];
-  if (picked.isEmpty) return null;
-
-  // 150 dpi keeps text sharp when printed while keeping files reasonable.
-  return [
-    for (final file in picked)
-      await for (final raster in Printing.raster(await file.readAsBytes(), dpi: 150)) await raster.toPng(),
-  ];
+  return [for (final file in picked) (name: file.name, bytes: await file.readAsBytes())];
 }
+
+/// Turns the pages of a PDF, or only [pages] (counted from 0), into PNG images,
+/// so they can be previewed, rotated and reordered like scans. 150 dpi keeps
+/// text sharp when printed while keeping files reasonable.
+Stream<Uint8List> renderPdf(Uint8List pdf, {List<int>? pages, double dpi = 150}) =>
+    Printing.raster(pdf, pages: pages, dpi: dpi).asyncMap((page) => page.toPng());
 
 /// Removes the scanner's temporary files after pages are copied into storage.
 Future<void> cleanScannerCache() async {

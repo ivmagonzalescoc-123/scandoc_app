@@ -131,4 +131,38 @@ void main() {
     expect(find.textContaining('Password changed'), findsOneWidget);
     expect(find.text('New password'), findsNothing);
   });
+
+  test('the account is stored encrypted, also after an update', () async {
+    final premium = {..._user(null), 'membership': {'plan': 'premium', 'period': 'permanent', 'expires_at': null}};
+    SharedPreferences.setMockInitialValues({'scandoc.user.v1': jsonEncode(premium), 'scandoc.syncedAt': 1});
+    FlutterSecureStorage.setMockInitialValues({'scandoc.token': 't'});
+    final offline = Api(client: MockClient((_) async => throw http.ClientException('offline')));
+
+    expect((await MembershipStore.load(offline)).isPremium, isTrue);
+    final prefs = await SharedPreferences.getInstance();
+    expect(prefs.getKeys(), isEmpty);
+    expect((await MembershipStore.load(offline)).isPremium, isTrue);
+
+    // Someone editing the preferences gets nothing.
+    FlutterSecureStorage.setMockInitialValues({
+      'scandoc.token': 't',
+      'scandoc.account': jsonEncode({'user': _user(null), 'synced_at': 1}),
+    });
+    await prefs.setString('scandoc.user.v1', jsonEncode(premium));
+    expect((await MembershipStore.load(offline)).isPremium, isFalse);
+  });
+
+  test('turning the clock back does not bring Premium back', () async {
+    final offline = Api(client: MockClient((_) async => throw http.ClientException('offline')));
+    final prefs = await SharedPreferences.getInstance();
+    final now = DateTime.now();
+    final premium = ApiUser.fromJson({
+      ..._user(null),
+      'membership': {'plan': 'premium', 'period': 'monthly', 'expires_at': now.add(const Duration(days: 5)).toIso8601String()},
+    });
+    bool active(DateTime synced) => MembershipStore(offline, prefs, 't', premium, synced).isPremium;
+    expect(active(now), isTrue);
+    expect(active(now.add(const Duration(hours: 20))), isTrue);
+    expect(active(now.add(const Duration(days: 30))), isFalse);
+  });
 }

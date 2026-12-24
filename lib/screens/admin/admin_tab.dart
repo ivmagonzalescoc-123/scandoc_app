@@ -4,6 +4,7 @@ import 'package:provider/provider.dart';
 import '../../models.dart';
 import '../../state/membership_store.dart';
 import '../../widgets/common.dart';
+import 'activity_screen.dart';
 import 'admin_common.dart';
 import 'revenue_screen.dart';
 import 'users_screen.dart';
@@ -61,6 +62,14 @@ class AdminTab extends StatelessWidget {
               child: Column(
                 children: [
                   link(Icons.people_outline, 'Users', 'Disable accounts, change Premium', const UsersScreen()),
+                  link(
+                    Icons.insights,
+                    'Activity',
+                    data.unusual == 0
+                        ? 'Sign-ups, logins, phones and blocks'
+                        : '${data.unusual} unusual this week',
+                    const ActivityScreen(),
+                  ),
                   link(Icons.receipt_long, 'Subscriptions', 'Who got Premium, and how', const SubscriptionsScreen()),
                   link(Icons.confirmation_number_outlined, 'Vouchers', 'Give away Premium', const VouchersScreen()),
                   if (user.isAdmin) link(Icons.payments_outlined, 'Revenue', 'Admins only', const RevenueScreen()),

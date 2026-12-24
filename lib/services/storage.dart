@@ -133,18 +133,31 @@ class Storage {
     final pixels = (await image.toByteData())!;
     image.dispose();
     codec.dispose();
-    return storePageBytes(await _encodeJpeg(pixels, width, height), 'jpg');
+    return storePageBytes(await encodeJpeg(pixels, width, height), 'jpg');
   }
 
   // Static, so the isolates don't try to copy the whole Storage object.
   static Future<Uint8List> _upright(Uint8List bytes) => Isolate.run(() => uprightJpeg(bytes));
 
-  static Future<Uint8List> _encodeJpeg(ByteData rgba, int width, int height) => Isolate.run(
+  static Future<Uint8List> encodeJpeg(ByteData rgba, int width, int height) => Isolate.run(
         () => img.encodeJpg(
           img.Image.fromBytes(width: width, height: height, bytes: rgba.buffer, numChannels: 4),
           quality: 95,
         ),
       );
+
+  /// Signatures the user saved to use again. They never leave the phone.
+  Future<List<List<List<double>>>> loadSignatures() async {
+    try {
+      final data = jsonDecode(await resolve('signatures.json').readAsString()) as List;
+      return [for (final s in data) strokesFromJson(s)];
+    } catch (_) {
+      return [];
+    }
+  }
+
+  Future<void> saveSignatures(List<List<List<double>>> signatures) => resolve('signatures.json')
+      .writeAsString(jsonEncode([for (final s in signatures) strokesToJson(s)]), flush: true);
 
   /// Saves an edited page. Kept apart from the originals in `pages/`, which are
   /// what documents are rebuilt from if the list is lost.

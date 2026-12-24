@@ -14,10 +14,97 @@ enum PageFilter {
   bool get isFree => this == original || this == blackWhite;
 }
 
+enum MarkType { pen, highlight, text, signature }
+
+/// Something drawn or written on a page. Positions go from 0 to 1 across the
+/// page image as it looks after cropping, before rotation; sizes are parts of
+/// its longest side.
+class Mark {
+  const Mark({
+    required this.type,
+    required this.color,
+    required this.size,
+    this.strokes = const [],
+    this.text = '',
+    this.x = 0.5,
+    this.y = 0.5,
+    this.turns = 0,
+  });
+
+  final MarkType type;
+  final int color;
+
+  /// Line width, height of the letters, or width of the signature.
+  final double size;
+
+  /// Lines as x, y pairs. On the page for a pen or highlighter; for a signature
+  /// from its own top left corner, where 1 is its width.
+  final List<List<double>> strokes;
+  final String text;
+
+  /// Middle of a text or signature.
+  final double x, y;
+
+  /// Quarter turns clockwise, so it reads upright on a page that was rotated.
+  final int turns;
+
+  /// Text and signatures can be moved and resized.
+  bool get isPlaced => type == MarkType.text || type == MarkType.signature;
+
+  Mark copyWith({int? color, double? size, List<List<double>>? strokes, String? text, double? x, double? y}) => Mark(
+        type: type,
+        color: color ?? this.color,
+        size: size ?? this.size,
+        strokes: strokes ?? this.strokes,
+        text: text ?? this.text,
+        x: x ?? this.x,
+        y: y ?? this.y,
+        turns: turns,
+      );
+
+  Map<String, dynamic> toJson() => {
+        'type': type.name,
+        'color': color,
+        'size': size,
+        if (strokes.isNotEmpty) 'strokes': strokesToJson(strokes),
+        if (text.isNotEmpty) 'text': text,
+        'x': x,
+        'y': y,
+        'turns': turns,
+      };
+
+  factory Mark.fromJson(Map<String, dynamic> j) => Mark(
+        type: MarkType.values.byName(j['type'] as String),
+        color: j['color'] as int,
+        size: (j['size'] as num).toDouble(),
+        strokes: strokesFromJson(j['strokes']),
+        text: j['text'] as String? ?? '',
+        x: (j['x'] as num).toDouble(),
+        y: (j['y'] as num).toDouble(),
+        turns: j['turns'] as int? ?? 0,
+      );
+}
+
+/// Rounded, because long drawings would make the document list large.
+List<List<double>> strokesToJson(List<List<double>> strokes) => [
+      for (final s in strokes) [for (final v in s) (v * 10000).round() / 10000],
+    ];
+
+List<List<double>> strokesFromJson(dynamic json) => [
+      for (final s in json as List? ?? const []) [for (final v in s as List) (v as num).toDouble()],
+    ];
+
 /// Changes made to a page. They are always applied to the original image, so
 /// they can be changed or undone at any time without losing quality.
 class PageEdits {
-  const PageEdits({this.filter = PageFilter.original, this.corners, this.brightness = 0, this.contrast = 0});
+  const PageEdits({
+    this.filter = PageFilter.original,
+    this.corners,
+    this.brightness = 0,
+    this.contrast = 0,
+    this.sharpness = 0,
+    this.marks = const [],
+  });
 
   final PageFilter filter;
 
@@ -28,23 +115,62 @@ class PageEdits {
   /// -100 to 100.
   final int brightness, contrast;
 
-  bool get isNone => filter == PageFilter.original && corners == null && brightness == 0 && contrast == 0;
+  /// 0 to 100.
+  final int sharpness;
 
-  PageEdits withFilter(PageFilter filter) =>
-      PageEdits(filter: filter, corners: corners, brightness: brightness, contrast: contrast);
-  PageEdits withCorners(List<double>? corners) =>
-      PageEdits(filter: filter, corners: corners, brightness: brightness, contrast: contrast);
-  PageEdits withLight(int brightness, int contrast) =>
-      PageEdits(filter: filter, corners: corners, brightness: brightness, contrast: contrast);
+  /// Drawn over the finished page, in this order.
+  final List<Mark> marks;
 
-  Map<String, dynamic> toJson() =>
-      {'filter': filter.name, 'corners': corners, 'brightness': brightness, 'contrast': contrast};
+  bool get isNone =>
+      filter == PageFilter.original &&
+      corners == null &&
+      brightness == 0 &&
+      contrast == 0 &&
+      sharpness == 0 &&
+      marks.isEmpty;
+
+  PageEdits withFilter(PageFilter filter) => PageEdits(
+      filter: filter,
+      corners: corners,
+      brightness: brightness,
+      contrast: contrast,
+      sharpness: sharpness,
+      marks: marks);
+
+  /// Marks belong to a place on the cropped page, so another crop removes them.
+  PageEdits withCorners(List<double>? corners) => PageEdits(
+      filter: filter, corners: corners, brightness: brightness, contrast: contrast, sharpness: sharpness);
+  PageEdits withLight(int brightness, int contrast, int sharpness) => PageEdits(
+      filter: filter,
+      corners: corners,
+      brightness: brightness,
+      contrast: contrast,
+      sharpness: sharpness,
+      marks: marks);
+  PageEdits withMarks(List<Mark> marks) => PageEdits(
+      filter: filter,
+      corners: corners,
+      brightness: brightness,
+      contrast: contrast,
+      sharpness: sharpness,
+      marks: marks);
+
+  Map<String, dynamic> toJson() => {
+        'filter': filter.name,
+        'corners': corners,
+        'brightness': brightness,
+        'contrast': contrast,
+        if (sharpness != 0) 'sharpness': sharpness,
+        if (marks.isNotEmpty) 'marks': [for (final m in marks) m.toJson()],
+      };
 
   factory PageEdits.fromJson(Map<String, dynamic> j) => PageEdits(
         filter: PageFilter.values.asNameMap()[j['filter']] ?? PageFilter.original,
         corners: (j['corners'] as List?)?.map((v) => (v as num).toDouble()).toList(),
         brightness: j['brightness'] as int? ?? 0,
         contrast: j['contrast'] as int? ?? 0,
+        sharpness: j['sharpness'] as int? ?? 0,
+        marks: [for (final m in j['marks'] as List? ?? const []) Mark.fromJson(m as Map<String, dynamic>)],
       );
 }
 
@@ -128,6 +254,7 @@ class ScanDocument {
     this.pageSize = PageSizeKey.auto,
     this.orientation = PaperOrientation.auto,
     this.watermarkRemoved = false,
+    this.markupUnlocked = false,
   });
 
   final String id;
@@ -141,6 +268,9 @@ class ScanDocument {
   /// Someone on the Free plan watched an ad for this document.
   final bool watermarkRemoved;
 
+  /// The same, to draw on and sign this document.
+  final bool markupUnlocked;
+
   ScanDocument copyWith({
     String? id,
     String? name,
@@ -149,6 +279,7 @@ class ScanDocument {
     PageSizeKey? pageSize,
     PaperOrientation? orientation,
     bool? watermarkRemoved,
+    bool? markupUnlocked,
   }) =>
       ScanDocument(
         id: id ?? this.id,
@@ -159,6 +290,7 @@ class ScanDocument {
         pageSize: pageSize ?? this.pageSize,
         orientation: orientation ?? this.orientation,
         watermarkRemoved: watermarkRemoved ?? this.watermarkRemoved,
+        markupUnlocked: markupUnlocked ?? this.markupUnlocked,
       );
 
   /// Same document with other pages, keeping its modified date.
@@ -171,6 +303,7 @@ class ScanDocument {
         pageSize: pageSize,
         orientation: orientation,
         watermarkRemoved: watermarkRemoved,
+        markupUnlocked: markupUnlocked,
       );
 
   Map<String, dynamic> toJson() => {
@@ -182,6 +315,7 @@ class ScanDocument {
         'pageSize': pageSize.name,
         'orientation': orientation.name,
         if (watermarkRemoved) 'watermarkRemoved': true,
+        if (markupUnlocked) 'markupUnlocked': true,
       };
 
   factory ScanDocument.fromJson(Map<String, dynamic> j) => ScanDocument(
@@ -193,6 +327,7 @@ class ScanDocument {
         pageSize: PageSizeKey.values.asNameMap()[j['pageSize']] ?? PageSizeKey.auto,
         orientation: PaperOrientation.values.asNameMap()[j['orientation']] ?? PaperOrientation.auto,
         watermarkRemoved: j['watermarkRemoved'] as bool? ?? false,
+        markupUnlocked: j['markupUnlocked'] as bool? ?? false,
       );
 }
 
@@ -207,11 +342,21 @@ class ApiUser {
     this.avatarVersion,
     this.period,
     this.expiresAt,
+    this.firstName,
+    this.lastName,
+    this.phone,
+    this.termsAccepted = true,
   });
 
   final int id;
   final String name;
   final String email;
+
+  /// Null for accounts from before these were asked for.
+  final String? firstName, lastName, phone;
+
+  /// Whether the user agreed to the current Terms and Privacy Policy.
+  final bool termsAccepted;
 
   /// 'user', 'moderator' or 'admin'.
   final String role;
@@ -251,6 +396,10 @@ class ApiUser {
       plan: m['plan'] as String,
       period: m['period'] as String?,
       expiresAt: expires == null ? null : DateTime.parse(expires),
+      firstName: j['first_name'] as String?,
+      lastName: j['last_name'] as String?,
+      phone: j['phone'] as String?,
+      termsAccepted: j['terms_accepted'] as bool? ?? true,
     );
   }
 
@@ -260,12 +409,39 @@ class ApiUser {
         'email': email,
         'role': role,
         'avatar_version': avatarVersion,
+        'first_name': firstName,
+        'last_name': lastName,
+        'phone': phone,
+        'terms_accepted': termsAccepted,
         'membership': {
           'plan': plan,
           'period': period,
           'expires_at': expiresAt?.toIso8601String(),
         },
       };
+}
+
+/// What someone fills in to sign up.
+class SignUpDetails {
+  const SignUpDetails({
+    required this.firstName,
+    required this.lastName,
+    required this.phone,
+    required this.email,
+    required this.password,
+  });
+
+  final String firstName, lastName, phone, email, password;
+}
+
+/// A sign-up that waits for the code from the email.
+class PendingSignUp {
+  const PendingSignUp(this.token, this.details);
+
+  final String token;
+  final SignUpDetails details;
+
+  String get email => details.email;
 }
 
 /// 'monthly' -> 'Monthly'.
@@ -294,13 +470,19 @@ class PagedList<T> {
 
 /// An account as admins and moderators see it.
 class ManagedUser {
-  ManagedUser(this.account, {required this.disabled, required this.canManage, this.createdAt});
+  ManagedUser(this.account, {
+    required this.disabled,
+    required this.canManage,
+    this.createdAt,
+    this.emailVerified = true,
+  });
 
   factory ManagedUser.fromJson(Map<String, dynamic> j) => ManagedUser(
         ApiUser.fromJson(j),
         disabled: j['disabled'] as bool,
         canManage: j['can_manage'] as bool,
         createdAt: _date(j['created_at']),
+        emailVerified: j['email_verified'] as bool? ?? true,
       );
 
   final ApiUser account;
@@ -309,6 +491,135 @@ class ManagedUser {
   /// Whether the signed-in admin or moderator may change this account.
   final bool canManage;
   final DateTime? createdAt;
+
+  /// Whether the user entered the code sent to their email.
+  final bool emailVerified;
+}
+
+/// A sign-up, a login, or something unusual.
+class Activity {
+  Activity.fromJson(Map<String, dynamic> j)
+      : id = j['id'] as int,
+        type = j['type'] as String,
+        unusual = j['unusual'] as bool,
+        userId = (j['user'] as Map?)?['id'] as int?,
+        userName = (j['user'] as Map?)?['name'] as String?,
+        email = j['email'] as String?,
+        ip = j['ip'] as String?,
+        device = j['device'] as String?,
+        deviceName = j['device_name'] as String?,
+        appVersion = j['app_version'] as String?,
+        createdAt = _date(j['created_at'])!;
+
+  final int id;
+  final String type;
+  final bool unusual;
+  final int? userId;
+  final String? userName, email, ip, device, deviceName, appVersion;
+  final DateTime createdAt;
+
+  String get who => userName ?? email ?? 'Someone without an account';
+
+  String get title => switch (type) {
+        'registered' => 'Signed up',
+        'login' => 'Logged in',
+        'login_failed' => 'Wrong password',
+        'blocked' => 'Blocked, but tried again',
+        'password_guessing' => 'Guessing passwords',
+        'many_accounts' => 'Several accounts on one phone',
+        'modified_app' => 'Changed copy of the app',
+        'premium_without_access' => 'Premium used without access',
+        _ => type,
+      };
+
+  /// What it means, for staff who decide what to do.
+  String? get explanation => switch (type) {
+        'login_failed' => 'Someone entered a wrong password, or an email without an account.',
+        'blocked' => 'A blocked phone or network tried to use an account.',
+        'password_guessing' => 'Many wrong passwords in one hour, for this account or from this address.',
+        'many_accounts' => 'Three or more accounts are used on this phone. It can be a shared phone, or someone making '
+            'new accounts to get around a block.',
+        'modified_app' => 'The app on this phone is not the one you published. Someone may have changed it to unlock '
+            'Premium.',
+        'premium_without_access' => 'Premium tools were used while this account had no Premium. The original app does '
+            'not allow that.',
+        _ => null,
+      };
+}
+
+/// One entry, with what is needed to decide about blocking.
+class ActivityDetails {
+  ActivityDetails.fromJson(Map<String, dynamic> j)
+      : activity = Activity.fromJson(j['activity'] as Map<String, dynamic>),
+        accountsOnAddress = j['accounts_on_address'] as int,
+        accountsOnDevice = j['accounts_on_device'] as int,
+        addressBlock = j['address_block'] as int?,
+        deviceBlock = j['device_block'] as int?;
+
+  final Activity activity;
+  final int accountsOnAddress, accountsOnDevice;
+
+  /// The ID of the block in force, if there is one.
+  final int? addressBlock, deviceBlock;
+}
+
+class ActivitySummary {
+  ActivitySummary.fromJson(Map<String, dynamic> j)
+      : signUps = [
+          for (final d in j['sign_ups'] as List) (day: DateTime.parse(d['date'] as String), count: d['count'] as int),
+        ],
+        loginsToday = j['logins_today'] as int,
+        activeDevices = j['active_devices'] as int,
+        unusual = j['unusual'] as int,
+        blocks = j['blocks'] as int,
+        latestUnusual = [
+          for (final a in j['latest_unusual'] as List) Activity.fromJson(a as Map<String, dynamic>),
+        ];
+
+  /// The last 14 days, oldest first.
+  final List<({DateTime day, int count})> signUps;
+
+  /// Different people today, different phones and entries in the last 7 days.
+  final int loginsToday, activeDevices, unusual;
+  final int blocks;
+  final List<Activity> latestUnusual;
+
+  int get signUpsToday => signUps.last.count;
+}
+
+/// A phone an account was used on.
+class UserDevice {
+  UserDevice.fromJson(Map<String, dynamic> j)
+      : device = j['device'] as String,
+        name = j['name'] as String? ?? 'Unknown phone',
+        appVersion = j['app_version'] as String?,
+        ip = j['ip'] as String?,
+        lastSeen = _date(j['last_seen_at'])!,
+        block = j['block'] as int?;
+
+  final String device, name;
+  final String? appVersion, ip;
+  final DateTime lastSeen;
+  final int? block;
+}
+
+/// A phone or internet address that can't use accounts.
+class Block {
+  Block.fromJson(Map<String, dynamic> j)
+      : id = j['id'] as int,
+        isDevice = j['type'] == 'device',
+        value = j['value'] as String,
+        label = j['label'] as String?,
+        createdBy = j['created_by'] as String?,
+        expiresAt = _date(j['expires_at']),
+        createdAt = _date(j['created_at'])!;
+
+  final int id;
+  final bool isDevice;
+  final String value;
+  final String? label, createdBy;
+  final DateTime? expiresAt;
+  final DateTime createdAt;
 }
 
 /// One change to someone's Premium.
@@ -374,12 +685,16 @@ class Overview {
       : users = j['users'] as int,
         newThisWeek = j['new_this_week'] as int,
         premium = j['premium'] as int,
-        disabled = j['disabled'] as int;
+        disabled = j['disabled'] as int,
+        unusual = j['unusual'] as int? ?? 0;
 
   final int users;
   final int newThisWeek;
   final int premium;
   final int disabled;
+
+  /// Unusual activity in the last 7 days.
+  final int unusual;
 }
 
 class Revenue {

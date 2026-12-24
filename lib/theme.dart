@@ -22,6 +22,9 @@ abstract final class Brand {
 Color premiumText(BuildContext context) =>
     Theme.of(context).brightness == Brightness.dark ? const Color(0xFFFBBF24) : const Color(0xFFA84B08);
 
+/// Buttons that lead to Premium: amber with white text, also in dark mode.
+final premiumButton = FilledButton.styleFrom(backgroundColor: const Color(0xFFB45309), foregroundColor: Colors.white);
+
 /// How see-through surfaces look. Cards share it through the theme; the blurred
 /// ones are drawn by `Glass`.
 @immutable
@@ -135,14 +138,21 @@ ThemeData _theme(Brightness brightness) {
       backgroundColor: glass.fill,
       selectedColor: scheme.primary,
       checkmarkColor: scheme.onPrimary,
-      labelStyle: WidgetStateTextStyle.resolveWith(
-        (s) => label.copyWith(
-          fontSize: 13,
-          color: s.contains(WidgetState.selected) ? scheme.onPrimary : scheme.onSurface,
+      // Chips look at the state for the color only, not for a whole text style.
+      labelStyle: label.copyWith(
+        fontSize: 13,
+        color: WidgetStateColor.resolveWith(
+          (s) => s.contains(WidgetState.selected) ? scheme.onPrimary : scheme.onSurface,
         ),
       ),
       side: BorderSide(color: glass.edge),
       shape: const StadiumBorder(),
+    ),
+    segmentedButtonTheme: SegmentedButtonThemeData(
+      style: SegmentedButton.styleFrom(
+        selectedBackgroundColor: scheme.primary,
+        selectedForegroundColor: scheme.onPrimary,
+      ),
     ),
     dialogTheme: DialogThemeData(
       backgroundColor: scheme.surface,

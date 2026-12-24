@@ -73,7 +73,7 @@ void main() {
     await tester.tap(find.text('Right'));
     await tester.pump();
     expect(pages().map((p) => p.rotation), [90, 0, 0]);
-    await tester.tap(find.text('Enhance'));
+    await tester.tap(find.text('Magic color'));
     await until(tester, () => pages()[0].edits.filter == PageFilter.enhance);
     expect(pages()[1].edits.isNone, isTrue);
     await until(tester, () => find.text('Working…').evaluate().isEmpty);
@@ -100,7 +100,7 @@ void main() {
     await until(tester, () => pages()[0].edits.filter == PageFilter.blackWhite);
     await until(tester, () => find.text('Working…').evaluate().isEmpty);
 
-    for (final tool in ['Enhance', 'Adjust']) {
+    for (final tool in ['Magic color', 'Adjust']) {
       await tester.tap(find.text(tool));
       await tester.pump(const Duration(seconds: 1));
       expect(find.text('Premium feature'), findsOneWidget, reason: tool);

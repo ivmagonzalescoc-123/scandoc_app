@@ -12,8 +12,10 @@ import '../state/membership_store.dart';
 import '../theme.dart';
 import '../widgets/common.dart';
 import '../widgets/glass.dart';
+import '../widgets/voucher.dart';
 import 'auth_screen.dart';
 import 'password_screen.dart';
+import 'terms_screen.dart';
 
 class ProfileTab extends StatefulWidget {
   const ProfileTab({super.key});
@@ -25,9 +27,9 @@ class ProfileTab extends StatefulWidget {
 class _ProfileTabState extends State<ProfileTab> {
   bool _cancelling = false;
 
-  Future<void> _editName(String current) async {
-    final name = await promptText(context, title: 'Name', initial: current);
-    if (name == null || name.trim().isEmpty || name.trim() == current || !mounted) return;
+  Future<void> _editName(ApiUser user) async {
+    final name = await promptName(context, user);
+    if (name == null || !mounted) return;
     try {
       await context.read<MembershipStore>().updateName(name);
     } catch (e) {
@@ -156,10 +158,14 @@ class _ProfileTabState extends State<ProfileTab> {
                   title: const Text('Name'),
                   subtitle: Text(user.name),
                   trailing: const Icon(Icons.chevron_right),
-                  onTap: () => _editName(user.name),
+                  onTap: () => _editName(user),
                 ),
                 const Divider(height: 1),
                 ListTile(title: const Text('Email'), subtitle: Text(user.email)),
+                if (user.phone != null) ...[
+                  const Divider(height: 1),
+                  ListTile(title: const Text('Mobile number'), subtitle: Text(user.phone!)),
+                ],
                 const Divider(height: 1),
                 ListTile(
                   title: const Text('Change password'),
@@ -259,7 +265,7 @@ class _ProfileTabState extends State<ProfileTab> {
                         const SizedBox(height: 16),
                         FilledButton.icon(
                           onPressed: () => openUpgradeOrLogin(context),
-                          style: FilledButton.styleFrom(backgroundColor: const Color(0xFFB45309)),
+                          style: premiumButton,
                           icon: const Icon(Icons.workspace_premium),
                           label: const Text('Upgrade to Premium'),
                         ),
@@ -281,6 +287,14 @@ class _ProfileTabState extends State<ProfileTab> {
             const SizedBox(width: 16),
             Expanded(child: _Stat(pageCount, pageCount == 1 ? 'Page' : 'Pages')),
           ],
+        ),
+        const SizedBox(height: 24),
+        Card(
+          child: ListTile(
+            title: const Text('Terms and Privacy Policy'),
+            trailing: const Icon(Icons.chevron_right),
+            onTap: () => openTerms(context),
+          ),
         ),
         if (user != null) ...[
           const SizedBox(height: 24),

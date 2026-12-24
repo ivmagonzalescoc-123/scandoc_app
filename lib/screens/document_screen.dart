@@ -1,3 +1,5 @@
+import 'dart:typed_data';
+
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
@@ -11,6 +13,7 @@ import '../widgets/common.dart';
 import '../widgets/document_actions.dart';
 import '../widgets/glass.dart';
 import '../widgets/paper_preview.dart';
+import 'add_pages_screen.dart';
 import 'documents_tab.dart';
 import 'page_editor_screen.dart';
 
@@ -143,7 +146,10 @@ class _DocumentScreenState extends State<DocumentScreen> {
       ],
     );
     if (filter == null || !mounted) return;
-    if (!filter.isFree && !fullAccess) return requirePremium(context, 'The ${filterLabels[filter]} filter', () {});
+    if (!filter.isFree) {
+      if (!fullAccess) return requirePremium(context, 'The ${filterLabels[filter]} filter', () {});
+      context.read<MembershipStore>().notePremiumUse();
+    }
     try {
       await withProgress(
         context,
@@ -170,13 +176,25 @@ class _DocumentScreenState extends State<DocumentScreen> {
 
   Future<void> _importPdf(ScanDocument doc) async {
     try {
-      final pages = await pickAndRenderPdf(several: true);
-      if (pages == null || !mounted) return;
-      await withProgress(context, 'Adding ${pages.length} pages…', () => _store.appendRenderedPages(doc.id, pages));
+      final pdfs = await pickPdfs(several: true);
+      if (pdfs.isEmpty || !mounted) return;
+      final add = await Navigator.of(context).push(
+        MaterialPageRoute<PagesToAdd>(builder: (_) => AddPagesScreen(doc: doc, pdfs: pdfs)),
+      );
+      if (add == null || !mounted) return;
+      Stream<Uint8List> render() async* {
+        for (final (pdf, pages) in add.parts) {
+          yield* renderPdf(pdf.bytes, pages: pages);
+        }
+      }
+
+      final added = await withProgress(
+        context,
+        'Adding the pages…',
+        () => _store.insertRenderedPages(doc.id, render(), at: add.at),
+      );
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('${pages.length} ${pages.length == 1 ? 'page' : 'pages'} added')),
-        );
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('${countPages(added)} added')));
       }
     } catch (_) {
       if (mounted) {

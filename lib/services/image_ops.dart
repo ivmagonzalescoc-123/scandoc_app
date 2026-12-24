@@ -18,7 +18,9 @@ Rendered renderEdits(Uint8List original, PageEdits edits) {
   final decoded = img.decodeImage(original);
   if (decoded == null) throw const FormatException('This page image could not be read.');
   final out = applyEdits(decoded, edits);
-  return (bytes: img.encodeJpg(out, quality: 90), width: out.width, height: out.height);
+  // Marks are added to this picture, which is then compressed once more.
+  final quality = edits.marks.isEmpty ? 90 : 97;
+  return (bytes: img.encodeJpg(out, quality: quality), width: out.width, height: out.height);
 }
 
 /// Small previews of every filter, for the filter picker.
@@ -40,6 +42,9 @@ img.Image applyEdits(img.Image source, PageEdits edits, {int maxSide = maxEdited
   } else if (math.max(image.width, image.height) > maxSide) {
     image = _fit(image, maxSide);
   }
+  // The filters that clean up a page also make its text crisper.
+  final cleans = edits.filter != PageFilter.original && edits.filter != PageFilter.lighten;
+  _sharpen(image, (cleans ? 0.5 : 0) + edits.sharpness / 50);
   _applyFilter(image, edits.filter);
   _adjust(image, edits.brightness, edits.contrast);
   return image;
@@ -152,6 +157,22 @@ void _applyFilter(img.Image image, PageFilter filter) {
       for (var c = 0; c < 3; c++) {
         px[q + c] = curve[((lum + (n[c] - lum) * boost).clamp(0.0, 1.0) * 1024).round()];
       }
+    }
+  }
+  _write(image, px);
+}
+
+/// Pushes every pixel away from the average of its neighbours.
+void _sharpen(img.Image image, double amount) {
+  if (amount <= 0) return;
+  final px = _bytes(image);
+  final src = Uint8List.fromList(px);
+  final row = image.width * 3;
+  for (var y = 1; y < image.height - 1; y++) {
+    for (var i = y * row + 3; i < (y + 1) * row - 3; i++) {
+      final v = src[i];
+      final around = (src[i - 3] + src[i + 3] + src[i - row] + src[i + row]) / 4;
+      px[i] = (v + (v - around) * amount).round().clamp(0, 255);
     }
   }
   _write(image, px);
@@ -272,7 +293,72 @@ class _PaperMap {
   }
 }
 
+// ------------------------------------------------------------ Capture modes
+
+/// A4 at 300 dpi, and an ID card on it at its real size (85.6 x 54 mm).
+const _a4 = (2480, 3508), _card = (1011, 638);
+
+/// Puts the front of a card, and the back below it, on one white A4 page.
+Uint8List composeCard(List<Uint8List> sides) {
+  final page = img.Image(width: _a4.$1, height: _a4.$2)..clear(img.ColorRgb8(255, 255, 255));
+  var top = 620;
+  for (final side in sides) {
+    final photo = img.decodeImage(uprightJpeg(side));
+    if (photo == null) throw const FormatException('This picture could not be read.');
+    final (w, h) = photo.width >= photo.height ? _card : (_card.$2, _card.$1);
+    final scale = math.min(w / photo.width, h / photo.height);
+    final card = img.copyResize(
+      photo.convert(format: img.Format.uint8, numChannels: 3),
+      width: (photo.width * scale).round(),
+      height: (photo.height * scale).round(),
+      interpolation: scale < 1 ? img.Interpolation.average : img.Interpolation.cubic,
+    );
+    img.compositeImage(page, card, dstX: (page.width - card.width) ~/ 2, dstY: top, blend: img.BlendMode.direct);
+    top += card.height + 180;
+  }
+  return img.encodeJpg(page, quality: 95);
+}
+
+/// Where the fold of an open book is, from 0 (left) to 1, or null if the photo
+/// is upright and so not of two pages. The fold is the darkest strip near the
+/// middle; without a clear one it is taken to be in the middle.
+double? findFold(img.Image photo) {
+  if (photo.width <= photo.height) return null;
+  final small = img.copyResize(photo, width: 400, interpolation: img.Interpolation.average);
+  final light = [
+    for (var x = 0; x < small.width; x++)
+      [for (var y = 0; y < small.height; y++) small.getPixel(x, y).luminance].fold<double>(0, (a, b) => a + b) /
+          small.height,
+  ];
+  double around(int x, int reach) {
+    var sum = 0.0;
+    for (var i = x - reach; i <= x + reach; i++) {
+      sum += light[i];
+    }
+    return sum / (reach * 2 + 1);
+  }
+
+  var best = 200;
+  var depth = 0.0;
+  for (var x = 168; x <= 232; x++) {
+    // A narrow dip compared to both sides, not just a darker page.
+    final dip = math.min(around(x - 24, 6), around(x + 24, 6)) - around(x, 2);
+    if (dip > depth) {
+      depth = dip;
+      best = x;
+    }
+  }
+  return depth < 6 ? 0.5 : (best + 0.5) / 400;
+}
+
 // ------------------------------------------------- File helpers for isolates
+
+Uint8List composeCardFiles(List<String> paths) => composeCard([for (final p in paths) File(p).readAsBytesSync()]);
+
+double? findFoldFile(String path) {
+  final image = img.decodeImage(File(path).readAsBytesSync());
+  return image == null ? null : findFold(image);
+}
 
 Rendered renderEditsFile(String path, PageEdits edits) => renderEdits(File(path).readAsBytesSync(), edits);
 

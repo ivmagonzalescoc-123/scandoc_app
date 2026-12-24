@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 
 import '../models.dart';
 import '../services/image_ops.dart';
+import '../services/marks.dart';
 import '../services/storage.dart';
 
 /// All documents on this device. Every change is saved to disk right away.
@@ -60,13 +61,17 @@ class DocumentsStore extends ChangeNotifier {
   }
 
   /// Finds the paper in each page and crops to it. Returns how many were found.
+  /// Leaves pages alone that were drawn on, or that are one side of a book.
   Future<int> autoCrop(String docId, Iterable<String> pageIds, {void Function(int done)? onProgress}) async {
     var found = 0, done = 0;
     for (final id in pageIds.toList()) {
       final page = _page(docId, id);
-      final corners = page == null ? null : await detectCorners(page);
-      if (page != null && corners != null) {
-        await _editPage(docId, page, page.edits.withCorners(corners));
+      final leave = page == null ||
+          page.edits.marks.isNotEmpty ||
+          byId(docId)!.pages.any((p) => p.id != id && p.original == page.original);
+      final corners = leave ? null : await detectCorners(page);
+      if (corners != null) {
+        await _editPage(docId, page!, page.edits.withCorners(corners));
         found++;
       }
       onProgress?.call(++done);
@@ -80,9 +85,19 @@ class DocumentsStore extends ChangeNotifier {
   Future<Map<PageFilter, Uint8List>> filterPreviews(ScanPage page) =>
       _previews(storage.resolve(page.original).path, page.edits);
 
+  /// The page image with every edit except its marks, to draw on.
+  Future<Uint8List> pageWithoutMarks(ScanPage page) async {
+    final edits = page.edits.withMarks(const []);
+    if (page.edits.marks.isEmpty) return storage.resolve(page.file).readAsBytes();
+    if (edits.isNone) return storage.resolve(page.original).readAsBytes();
+    return (await _render(storage.resolve(page.original).path, edits)).bytes;
+  }
+
   // Static, so the isolates don't try to copy the whole store.
   static Future<List<double>?> _detect(String path) => Isolate.run(() => detectDocumentFile(path));
   static Future<Rendered> _render(String path, PageEdits edits) => Isolate.run(() => renderEditsFile(path, edits));
+  static Future<Uint8List> _compose(List<String> paths) => Isolate.run(() => composeCardFiles(paths));
+  static Future<double?> _fold(String path) => Isolate.run(() => findFoldFile(path));
   static Future<Map<PageFilter, Uint8List>> _previews(String path, PageEdits edits) =>
       Isolate.run(() => filterPreviewsFile(path, edits));
 
@@ -97,7 +112,9 @@ class DocumentsStore extends ChangeNotifier {
       (width, height) = await storage.imageSize(file);
     } else {
       final result = await _render(storage.resolve(page.original).path, edits);
-      file = await storage.storeEdited(result.bytes);
+      file = await storage.storeEdited(
+        edits.marks.isEmpty ? result.bytes : await burnMarks(result.bytes, edits.marks),
+      );
       (width, height) = (result.width, result.height);
     }
     // Look the page up again: it may have been rotated or deleted meanwhile.
@@ -115,18 +132,72 @@ class DocumentsStore extends ChangeNotifier {
     await _deleteOrphans([current]);
   }
 
-  static String _defaultName() {
+  static String _defaultName([String kind = 'Scan']) {
     final n = DateTime.now();
     String two(int v) => v.toString().padLeft(2, '0');
-    return 'Scan ${n.year}-${two(n.month)}-${two(n.day)} ${two(n.hour)}.${two(n.minute)}';
+    return '$kind ${n.year}-${two(n.month)}-${two(n.day)} ${two(n.hour)}.${two(n.minute)}';
   }
 
-  Future<ScanDocument> createFromScan(List<String> imagePaths) async {
-    final pages = [for (final path in imagePaths) await storage.storePageImage(path)];
+  Future<ScanDocument> _create(List<ScanPage> pages, {String? kind, PageSizeKey pageSize = PageSizeKey.auto}) async {
     final now = DateTime.now();
-    final doc = ScanDocument(id: newId(), name: _defaultName(), createdAt: now, updatedAt: now, pages: pages);
+    final doc = ScanDocument(
+      id: newId(),
+      name: _defaultName(kind ?? 'Scan'),
+      createdAt: now,
+      updatedAt: now,
+      pages: pages,
+      pageSize: pageSize,
+    );
     await _commit([doc, ..._docs]);
     return doc;
+  }
+
+  /// [kind] starts the name, for example "Receipt". [filter] goes on every page.
+  Future<ScanDocument> createFromScan(
+    List<String> imagePaths, {
+    String? kind,
+    PageFilter filter = PageFilter.original,
+  }) async {
+    final doc = await _create([for (final path in imagePaths) await storage.storePageImage(path)], kind: kind);
+    if (filter != PageFilter.original) {
+      await editPages(doc.id, [for (final p in doc.pages) p.id], (p) => p.edits.withFilter(filter));
+    }
+    return byId(doc.id)!;
+  }
+
+  /// One A4 page with both sides of a card at their real size.
+  Future<ScanDocument> createFromCard(List<String> sides) async => _create(
+        [await storage.storePageBytes(await _compose(sides), 'jpg')],
+        kind: 'ID card',
+        pageSize: PageSizeKey.a4,
+      );
+
+  /// Cuts photos of an open book at the fold. Both pages keep the whole photo
+  /// as their original, so the cut can be moved with the crop tool.
+  Future<ScanDocument> createFromBook(List<String> imagePaths) async {
+    final pages = <ScanPage>[];
+    for (final path in imagePaths) {
+      final photo = await storage.storePageImage(path);
+      final source = storage.resolve(photo.file).path;
+      final fold = await _fold(source);
+      if (fold == null) {
+        pages.add(photo);
+        continue;
+      }
+      for (final (left, right) in [(0.0, fold), (fold, 1.0)]) {
+        final edits = PageEdits(corners: [left, 0, right, 0, right, 1, left, 1]);
+        final half = await _render(source, edits);
+        pages.add(ScanPage(
+          id: newId(),
+          file: await storage.storeEdited(half.bytes),
+          original: photo.file,
+          width: half.width,
+          height: half.height,
+          edits: edits,
+        ));
+      }
+    }
+    return _create(pages, kind: 'Book');
   }
 
   Future<void> appendScans(String docId, List<String> imagePaths) async {
@@ -134,9 +205,33 @@ class DocumentsStore extends ChangeNotifier {
     await _update(docId, (d) => d.copyWith(pages: [...d.pages, ...pages]));
   }
 
-  Future<void> appendRenderedPages(String docId, List<Uint8List> pngPages) async {
-    final pages = [for (final png in pngPages) await storage.storePageBytes(png, 'png')];
-    await _update(docId, (d) => d.copyWith(pages: [...d.pages, ...pages]));
+  Future<ScanDocument> createFromPdf(Stream<Uint8List> pngPages) async => _create(await _storeRendered(pngPages));
+
+  /// Puts pages before the page at [at], where 0 is the first; past the last
+  /// page they go at the end. Returns how many were added.
+  Future<int> insertRenderedPages(String docId, Stream<Uint8List> pngPages, {required int at}) async {
+    final pages = await _storeRendered(pngPages);
+    await _update(docId, (d) {
+      final i = at.clamp(0, d.pages.length);
+      return d.copyWith(pages: [...d.pages.take(i), ...pages, ...d.pages.skip(i)]);
+    });
+    return pages.length;
+  }
+
+  /// Stores pages one by one as they arrive, so a long PDF is never in memory
+  /// as a whole. Keeps nothing if one of them fails.
+  Future<List<ScanPage>> _storeRendered(Stream<Uint8List> pngPages) async {
+    final pages = <ScanPage>[];
+    try {
+      await for (final png in pngPages) {
+        pages.add(await storage.storePageBytes(png, 'png'));
+      }
+      if (pages.isEmpty) throw const FormatException('No pages in this PDF');
+    } catch (_) {
+      await _deleteOrphans(pages);
+      rethrow;
+    }
+    return pages;
   }
 
   Future<void> removePages(String docId, Set<String> pageIds) async {
@@ -196,6 +291,9 @@ class DocumentsStore extends ChangeNotifier {
 
   /// Takes the watermark off this document for good.
   Future<void> removeWatermark(String docId) => _update(docId, (d) => d.copyWith(watermarkRemoved: true));
+
+  /// Lets someone on the Free plan draw on and sign this document.
+  Future<void> unlockMarkup(String docId) => _update(docId, (d) => d.copyWith(markupUnlocked: true));
 
   Future<void> deleteDocument(String docId) async {
     final doc = byId(docId);
