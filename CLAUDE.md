@@ -1,0 +1,83 @@
+# ScanDoc: status and plan
+
+Notes for the next session, and for Ivan. Last updated: December 24, 2026. Keep the status and the plan current when
+something is finished. How things work is in [README.md](README.md) and in `../scandoc-api/README.md`; it isn't repeated here.
+
+## Where things are
+
+- **App:** this folder (Flutter), GitHub `scandoc_app`. **API:** `../scandoc-api` (Laravel 13), GitHub `scandoc`.
+- The API is live at `https://scandoc-api-x4a4.onrender.com` (Render, database on TiDB Cloud). Every push to its `main`
+  goes live and runs the migrations.
+- ScanDoc is a **beta, shared as an Android APK only**. It is not in any app store.
+- Newest APK: `build/app/outputs/flutter-apk/ScanDoc-beta.apk`, version 0.2.0+2, with test ads, signed with the debug key
+  of Ivan's PC.
+
+## Decided
+
+- **Keep Unity's test ads during the beta** (December 24, 2026). Unity's terms forbid real ads for beta testers, and clicks
+  in an app that isn't live can get the project disabled: https://docs.unity.com/ads/en-us/manual/FAQ. Don't load real
+  ads while testing.
+- **Premium is sold with vouchers.** People contact Ivan on Facebook, and staff make the code. ₱149 a month, ₱1,430 a year.
+- Drawing and signing are Premium, or one ad per document.
+- Sign-up codes are sent from a Gmail account through the Gmail API. It is not "Continue with Google".
+- Phones are blocked by a device ID, because Android hides MAC addresses. People without an account are not tracked.
+- Moderators can see activity and block too. Revenue is for admins only.
+- No cloud sharing of PDFs. Files stay on the phone.
+
+## Plan
+
+### 1. Try it on a real phone (Ivan)
+
+The automated tests pass, but none of this has been tried on a phone yet:
+
+- [ ] Sign up with a new email: the code arrives, then the welcome animation. If no code is asked for,
+      `GOOGLE_REFRESH_TOKEN` is missing in Render. For other errors, look at Render's logs.
+- [ ] Admin > Activity shows the sign-up with the time, IP address and phone, and doesn't mark the app as changed
+- [ ] Block and unblock a second phone
+- [ ] Existing accounts are asked to agree to the terms
+- [ ] Join chosen pages of two PDFs, draw and sign, ID card and QR modes, Magic color
+- [ ] Watch a test ad to remove the watermark, and to sign
+
+### 2. Own signing key, before many people install it (not decided yet: ask Ivan)
+
+The debug key exists only on Ivan's PC. Without it, installed apps can't be updated. A new key also changes every device
+ID, so phone blocks stop working, and testers must uninstall once, which deletes their scans.
+
+1. Decide the app ID (`com.scandoc.scandoc`) at the same time, because changing it also means installing again.
+2. Create the key and `android/key.properties` (see "Before release" in the README). Keep a copy outside this PC.
+3. Add its SHA-256 to `app_signatures` in `../scandoc-api/config/membership.php` and put the API live. Otherwise
+   everyone's app is marked as changed.
+4. Ask testers to save their PDFs, then send them the new APK.
+
+### 3. Before the real launch
+
+- [ ] Ask Unity support whether an APK shared outside the stores can count as launched
+- [ ] Add Ivan's own phones in the Unity dashboard (Testing > Add Test Device)
+- [ ] Build with real ads: leave out `UNITY_TEST_MODE=true`
+- [ ] Have the terms (`lib/terms.dart`) checked against the Data Privacy Act of 2012. They are a draft
+- [ ] Add "Delete my account" to the app and the API
+
+### Later, if wanted
+
+- Online payments. `POST /api/subscription` gives Premium without payment on a local server only, and answers 503 online.
+
+## Build the beta APK
+
+Raise `version` in `pubspec.yaml` first. It takes about 12 minutes.
+
+```
+flutter build apk --release --obfuscate --split-debug-info=build/symbols --target-platform android-arm,android-arm64 --dart-define=API_URL=https://scandoc-api-x4a4.onrender.com/api --dart-define=UNITY_TEST_MODE=true
+```
+
+Then copy `app-release.apk` to `ScanDoc-beta.apk` in the same folder. If the API changed too, put the API live first.
+
+## Good to know when working here
+
+- Never put passwords, the Google client secret, the refresh token or `key.properties` in Git or in a chat. They belong in
+  Render > Environment or on the PC.
+- Commit or push only when Ivan asks.
+- The PC has 8 GB of memory: don't run the tests, `dart analyze` and a build at the same time. Two `flutter test` runs at
+  once break the build folder.
+- The API needs PHP 8.3 (`C:\laragon\bin\php\php-8.3.30-Win32-vs16-x64\php.exe`). The `php` in the PATH is 8.2 and fails.
+- Don't declare the CAMERA permission: the scanner stops working (see `AndroidManifest.xml`).
+- When the terms change, change the version in `lib/terms.dart` and in the API's `config/membership.php`.
