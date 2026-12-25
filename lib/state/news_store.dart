@@ -24,12 +24,11 @@ class NewsStore extends ChangeNotifier {
     } catch (_) {
       // From another version of the app: wait for a new answer.
     }
-    _closed = {...?_prefs.getStringList(_closedKey)};
+    _prefs.remove('scandoc.closedBanners'); // Up to 0.4.0 promotions stayed closed for good.
     _read = {...?_prefs.getStringList(_readKey)};
   }
 
   static const _newsKey = 'scandoc.news';
-  static const _closedKey = 'scandoc.closedBanners';
   static const _readKey = 'scandoc.readMemos';
   static const _seenKey = 'scandoc.noticesSeen';
 
@@ -50,10 +49,14 @@ class NewsStore extends ChangeNotifier {
   final _pictures = <int, Uint8List>{};
   News _news = const News();
   int? _newsFor;
-  late Set<String> _closed, _read;
+  late Set<String> _read;
+
+  /// Promotions closed since the app was opened or someone logged in.
+  final _closed = <int>{};
   AppLifecycleListener? _lifecycle;
   DateTime? _hiddenAt;
   String _person = '';
+  int? _userId;
   int _asked = 0;
   bool _updateShown = false;
   final _memosShown = <int>{};
@@ -61,6 +64,7 @@ class NewsStore extends ChangeNotifier {
   /// Starts checking for news.
   void start() {
     _person = _who;
+    _userId = _membership.user?.id;
     _membership.addListener(_personChanged);
     _lifecycle = AppLifecycleListener(
       onHide: () => _hiddenAt = DateTime.now(),
@@ -68,6 +72,7 @@ class NewsStore extends ChangeNotifier {
         final hidden = _hiddenAt;
         if (hidden == null || DateTime.now().difference(hidden) < _awayLongEnough) return;
         _updateShown = false;
+        _closed.clear();
         notifyListeners();
         refresh();
       },
@@ -89,6 +94,12 @@ class NewsStore extends ChangeNotifier {
   void _personChanged() {
     if (_who == _person) return;
     _person = _who;
+    final before = _userId;
+    _userId = _membership.user?.id;
+    if (_userId != null && _userId != before && _closed.isNotEmpty) {
+      _closed.clear();
+      notifyListeners();
+    }
     refresh();
   }
 
@@ -153,12 +164,11 @@ class NewsStore extends ChangeNotifier {
           if (_pictures[b.id] case final picture?) (b, picture),
       ];
 
-  Iterable<PromoBanner> get _openBanners => _news.banners.where((b) => !b.ended && !_closed.contains('${b.id}'));
+  Iterable<PromoBanner> get _openBanners => _news.banners.where((b) => !b.ended && !_closed.contains(b.id));
 
-  /// Hides a promotion on this phone for good.
+  /// Hides a promotion until the app is opened again or someone logs in.
   void closeBanner(PromoBanner banner) {
-    _closed.add('${banner.id}');
-    _prefs.setStringList(_closedKey, _closed.toList());
+    _closed.add(banner.id);
     notifyListeners();
   }
 

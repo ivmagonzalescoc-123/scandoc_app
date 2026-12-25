@@ -280,6 +280,7 @@ class MembershipStore extends ChangeNotifier {
   }
 
   Future<void> updateName(FullName name) => _withToken((t) => _api.updateName(t, name));
+  Future<void> updatePhone(String? phone) => _withToken((t) => _api.updatePhone(t, phone));
   Future<void> changePassword(String current, String password) =>
       call((api, token) => api.changePassword(token, current, password));
 

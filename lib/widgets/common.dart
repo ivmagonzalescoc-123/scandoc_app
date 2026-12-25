@@ -1,12 +1,15 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 
+import '../checks.dart';
 import '../screens/auth_screen.dart';
 import '../screens/upgrade_screen.dart';
 import '../models.dart';
 import '../services/api.dart';
 import '../state/membership_store.dart';
 import '../theme.dart';
+import 'checked_field.dart';
 
 export '../theme.dart' show premiumButton, premiumText;
 
@@ -152,6 +155,7 @@ class _TextPromptState extends State<_TextPrompt> {
         content: TextField(
           controller: _controller,
           autofocus: true,
+          inputFormatters: widget.multiline ? null : [LengthLimitingTextInputFormatter(100)],
           minLines: 1,
           maxLines: widget.multiline ? 5 : 1,
           textCapitalization: widget.multiline ? TextCapitalization.sentences : TextCapitalization.none,
@@ -193,6 +197,8 @@ class _NamePromptState extends State<_NamePrompt> {
   bool get _canSave =>
       _name.first.isNotEmpty &&
       _name.last.isNotEmpty &&
+      checkName(_name.first) == null &&
+      checkName(_name.last) == null &&
       _name != (first: widget.user.firstName ?? '', last: widget.user.lastName ?? '');
 
   @override
@@ -204,10 +210,12 @@ class _NamePromptState extends State<_NamePrompt> {
             for (final (label, controller) in [('First name', _first), ('Last name', _last)])
               Padding(
                 padding: const EdgeInsets.only(top: 12),
-                child: TextField(
+                child: CheckedField(
                   controller: controller,
+                  check: checkName,
+                  formatters: nameOnly,
                   decoration: InputDecoration(labelText: label),
-                  textCapitalization: TextCapitalization.words,
+                  capitals: TextCapitalization.words,
                   onChanged: (_) => setState(() {}),
                 ),
               ),
@@ -227,6 +235,7 @@ class PasswordField extends StatefulWidget {
     required this.controller,
     required this.label,
     this.helper,
+    this.check,
     this.error,
     this.autofill,
     this.onChanged,
@@ -236,6 +245,7 @@ class PasswordField extends StatefulWidget {
   final TextEditingController controller;
   final String label;
   final String? helper, error, autofill;
+  final String? Function(String text)? check;
   final ValueChanged<String>? onChanged;
   final VoidCallback? onSubmitted;
 
@@ -247,12 +257,11 @@ class _PasswordFieldState extends State<PasswordField> {
   bool _hidden = true;
 
   @override
-  Widget build(BuildContext context) => TextField(
+  Widget build(BuildContext context) => CheckedField(
         controller: widget.controller,
-        obscureText: _hidden,
-        autocorrect: false,
-        enableSuggestions: false,
-        autofillHints: widget.autofill == null ? null : [widget.autofill!],
+        check: widget.check,
+        obscure: _hidden,
+        autofill: widget.autofill,
         decoration: InputDecoration(
           labelText: widget.label,
           helperText: widget.helper,
@@ -264,7 +273,7 @@ class _PasswordFieldState extends State<PasswordField> {
           ),
         ),
         onChanged: widget.onChanged,
-        onSubmitted: widget.onSubmitted == null ? null : (_) => widget.onSubmitted!(),
+        onSubmitted: widget.onSubmitted,
       );
 }
 

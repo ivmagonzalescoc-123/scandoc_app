@@ -1,9 +1,11 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
+import '../checks.dart';
 import '../models.dart';
 import '../services/api.dart';
 import '../state/membership_store.dart';
+import '../widgets/checked_field.dart';
 import '../widgets/code_field.dart';
 import '../widgets/common.dart';
 import '../widgets/glass.dart';
@@ -114,19 +116,20 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
         style: TextStyle(color: theme.colorScheme.onSurfaceVariant, height: 1.45),
       ),
       const SizedBox(height: 24),
-      TextField(
+      CheckedField(
         controller: _email,
+        check: checkEmail,
+        formatters: emailOnly,
         autofocus: _email.text.isEmpty,
-        keyboardType: TextInputType.emailAddress,
-        autocorrect: false,
-        autofillHints: const [AutofillHints.email],
-        decoration: InputDecoration(labelText: 'Email', errorText: _emailError, errorMaxLines: 3),
+        keyboard: TextInputType.emailAddress,
+        autofill: AutofillHints.email,
+        decoration: InputDecoration(labelText: 'Email', errorText: _emailError),
         onChanged: (_) => setState(() => _emailError = null),
-        onSubmitted: (_) => _send(),
+        onSubmitted: checkEmail(_email.text) == null ? _send : null,
       ),
       const SizedBox(height: 20),
       FilledButton(
-        onPressed: _email.text.trim().isEmpty ? null : _send,
+        onPressed: _email.text.trim().isEmpty || checkEmail(_email.text) != null ? null : _send,
         child: const Text('Send code'),
       ),
     ];

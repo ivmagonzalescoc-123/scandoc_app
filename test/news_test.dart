@@ -87,6 +87,7 @@ void main() {
             },
           '/admin/discounts/9' => _discount(on: false),
           '/me' => _user(role ?? 'user', id),
+          '/auth/login' => {'token': 't', 'user': _user('user', id)},
           _ => <String, Object>{},
         };
         return http.Response(jsonEncode(body), 200, headers: {'content-type': 'application/json; charset=utf-8'});
@@ -136,6 +137,7 @@ void main() {
     expect(find.text('Text of Holiday'), findsOneWidget);
     expect(find.text('Text of Welcome'), findsOneWidget);
     expect(find.text('From Moderator'), findsOneWidget);
+    await tester.pump(const Duration(seconds: 2));
     await tester.pageBack();
     await tester.pumpAndSettle();
     expect(find.byTooltip('Notifications'), findsOneWidget);
@@ -150,15 +152,24 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Voucher redeemed'), findsOneWidget);
     expect(find.text('Until Jun 15, 2027.'), findsNWidgets(2));
-    // One beside the new notification, and one on the tab with a new memo.
-    expect(find.byType(NewDot), findsNWidgets(2));
+    // Only on the tabs, not beside what is new.
     Finder onTab(String name) => find.descendant(of: find.widgetWithText(Tab, name), matching: find.byType(NewDot));
-    expect(onTab('Notifications'), findsNothing);
+    expect(onTab('Notifications'), findsOneWidget);
     expect(onTab('Memos'), findsOneWidget);
+    expect(find.byType(NewDot), findsNWidgets(2));
+    // Leaving a tab at once is not reading it.
     await tester.tap(find.text('Memos'));
     await tester.pumpAndSettle();
     expect(find.text('Text of Welcome'), findsOneWidget);
+    await tester.pump(const Duration(seconds: 2));
+    await tester.pumpAndSettle();
     expect(onTab('Memos'), findsNothing);
+    expect(onTab('Notifications'), findsOneWidget);
+    await tester.tap(find.text('Notifications'));
+    await tester.pumpAndSettle();
+    await tester.pump(const Duration(seconds: 2));
+    await tester.pumpAndSettle();
+    expect(find.byType(NewDot), findsNothing);
     await tester.pageBack();
     await tester.pumpAndSettle();
     expect(find.byTooltip('Notifications'), findsOneWidget);
@@ -199,7 +210,7 @@ void main() {
     expect(isNewerVersion('0.3.0', ''), isFalse);
   });
 
-  testWidgets('promotions show without an account until they are closed', (tester) async {
+  testWidgets('a closed promotion is back after opening the app again or logging in', (tester) async {
     await open(tester, role: null);
     expect(tester.getSize(find.byType(PromoBanners)).height, 0);
 
@@ -218,11 +229,29 @@ void main() {
       expect(request.headers.keys, isNot(contains('Authorization')));
     }
 
-    await tester.tap(find.byTooltip('Close promotion'));
+    Future<void> close() async {
+      await tester.tap(find.byTooltip('Close promotion'));
+      await tester.pumpAndSettle();
+      expect(find.bySemanticsLabel('Promotion'), findsNothing);
+    }
+
+    await close();
+    // Also for people who closed it for good in an older version.
+    await prefs.setStringList('scandoc.closedBanners', ['5']);
+    final store = await open(tester, role: null);
+    expect(find.bySemanticsLabel('Promotion'), findsOneWidget);
+
+    await close();
+    await store.refresh();
     await tester.pumpAndSettle();
-    expect(find.bySemanticsLabel('Promotion'), findsNothing);
-    await open(tester, role: null);
-    expect(find.bySemanticsLabel('Promotion'), findsNothing);
+    expect(find.bySemanticsLabel('Promotion'), findsNothing, reason: 'new news alone does not bring it back');
+    await tester.element(find.byType(HomeScreen)).read<MembershipStore>().signIn('ana@example.com', 'password');
+    await tester.pumpAndSettle();
+    if (find.text('Text of Holiday').evaluate().isNotEmpty) {
+      await tester.tap(find.text('OK'));
+      await tester.pumpAndSettle();
+    }
+    expect(find.bySemanticsLabel('Promotion'), findsOneWidget);
   });
 
   testWidgets('several promotions fit next to each other', (tester) async {

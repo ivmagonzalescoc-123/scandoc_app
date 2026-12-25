@@ -8,6 +8,7 @@ import android.net.Uri
 import android.os.Build
 import android.provider.DocumentsContract
 import android.provider.Settings
+import android.telephony.TelephonyManager
 import com.google.mlkit.vision.codescanner.GmsBarcodeScannerOptions
 import com.google.mlkit.vision.codescanner.GmsBarcodeScanning
 import io.flutter.embedding.android.FlutterActivity
@@ -17,6 +18,8 @@ import io.flutter.plugin.common.MethodChannel
 import java.io.File
 import java.io.IOException
 import java.security.MessageDigest
+import java.util.Locale
+import java.util.TimeZone
 import kotlin.concurrent.thread
 
 class MainActivity : FlutterActivity() {
@@ -54,7 +57,11 @@ class MainActivity : FlutterActivity() {
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "scandoc/device").setMethodCallHandler { call, result ->
-            if (call.method == "info") result.success(deviceInfo()) else result.notImplemented()
+            when (call.method) {
+                "info" -> result.success(deviceInfo())
+                "country" -> result.success(country())
+                else -> result.notImplemented()
+            }
         }
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "scandoc/codes").setMethodCallHandler { call, result ->
             if (call.method == "scan") scanCode(result) else result.notImplemented()
@@ -126,6 +133,22 @@ class MainActivity : FlutterActivity() {
             "version" to (packageManager.getPackageInfo(packageName, 0).versionName ?: ""),
             "signature" to signature(),
         )
+    }
+
+    /**
+     * Where this phone is, as two letters like PH, or empty. It asks the mobile
+     * network, the SIM and the time zone, so it needs no permission. The language
+     * comes last: many phones here are set to English (United States).
+     */
+    private fun country(): String {
+        val phone = getSystemService(TelephonyManager::class.java)
+        val zone = try {
+            android.icu.util.TimeZone.getRegion(TimeZone.getDefault().id)
+        } catch (_: IllegalArgumentException) {
+            null
+        }
+        return listOf(phone?.networkCountryIso, phone?.simCountryIso, zone, Locale.getDefault().country)
+            .firstOrNull { it?.length == 2 }.orEmpty().uppercase(Locale.ROOT)
     }
 
     /** The certificate this copy of the app is signed with. A changed copy has another one. */

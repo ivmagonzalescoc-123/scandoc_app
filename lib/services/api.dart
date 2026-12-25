@@ -202,6 +202,10 @@ class Api {
   Future<ApiUser> updateName(String token, FullName name) async =>
       _user(await _request('PATCH', '/me', token: token, body: {'first_name': name.first, 'last_name': name.last}));
 
+  /// [phone] is like +639171234567, or null to remove the number.
+  Future<ApiUser> updatePhone(String token, String? phone) async =>
+      _user(await _request('PUT', '/me/phone', token: token, body: {'phone': phone}));
+
   /// The user's own logins and wrong passwords, newest first.
   Future<PagedList<Activity>> logins(String token, {int page = 1}) async => PagedList.fromJson(
         await _request('GET', '/me/logins?page=$page', token: token) as Map<String, dynamic>,

@@ -1,13 +1,17 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 
+import '../checks.dart';
 import '../models.dart';
 import '../services/api.dart';
 import '../state/membership_store.dart';
+import '../widgets/checked_field.dart';
 import '../widgets/common.dart';
 import '../widgets/glass.dart';
+import '../widgets/phone_field.dart';
 import 'forgot_password_screen.dart';
 import 'terms_screen.dart';
 import 'upgrade_screen.dart';
@@ -36,9 +40,10 @@ class _AuthScreenState extends State<AuthScreen> {
   /// What the server said about each box, by its name there.
   Map<String, List<String>> _fieldErrors = const {};
 
+  final _form = GlobalKey<FormState>();
   final _first = TextEditingController();
   final _last = TextEditingController();
-  final _phone = TextEditingController();
+  final _phone = PhoneController();
   final _email = TextEditingController();
   final _password = TextEditingController();
 
@@ -50,13 +55,15 @@ class _AuthScreenState extends State<AuthScreen> {
     super.dispose();
   }
 
+  /// The mobile number is optional.
   bool get _canSubmit =>
-      [_email, _password, if (_signup) ...[_first, _last, _phone]].every((c) => c.text.trim().isNotEmpty) &&
+      [_email, _password, if (_signup) ...[_first, _last]].every((c) => c.text.trim().isNotEmpty) &&
       (!_signup || _agreed);
 
   Future<void> _submit() async {
     if (!_canSubmit || _loading) return;
     FocusScope.of(context).unfocus();
+    if (!_form.currentState!.validate()) return;
     setState(() {
       _loading = true;
       _error = null;
@@ -72,7 +79,7 @@ class _AuthScreenState extends State<AuthScreen> {
         final result = await membership.signUp(SignUpDetails(
           firstName: _first.text.trim(),
           lastName: _last.text.trim(),
-          phone: _phone.text.trim(),
+          phone: _phone.number,
           email: _email.text.trim().toLowerCase(),
           password: _password.text,
         ));
@@ -138,29 +145,29 @@ class _AuthScreenState extends State<AuthScreen> {
     TextEditingController controller,
     String label,
     String field, {
-    String? hint,
+    required String? Function(String) check,
+    required List<TextInputFormatter> formatters,
     TextInputType? keyboard,
     TextCapitalization capitals = TextCapitalization.none,
     required String autofill,
   }) =>
       Padding(
         padding: const EdgeInsets.only(bottom: 12),
-        child: TextField(
+        child: CheckedField(
+          key: ValueKey(field),
           controller: controller,
-          decoration: InputDecoration(
-            labelText: label,
-            hintText: hint,
-            errorText: _fieldErrors[field]?.first,
-            errorMaxLines: 3,
-          ),
-          keyboardType: keyboard,
-          textCapitalization: capitals,
-          textInputAction: TextInputAction.next,
-          autocorrect: false,
-          autofillHints: [autofill],
-          onChanged: (_) => setState(() => _fieldErrors = {..._fieldErrors}..remove(field)),
+          check: check,
+          formatters: formatters,
+          decoration: InputDecoration(labelText: label, errorText: _fieldErrors[field]?.first),
+          keyboard: keyboard,
+          capitals: capitals,
+          action: TextInputAction.next,
+          autofill: autofill,
+          onChanged: (_) => _changed(field),
         ),
       );
+
+  void _changed(String field) => setState(() => _fieldErrors = {..._fieldErrors}..remove(field));
 
   @override
   Widget build(BuildContext context) {
@@ -188,38 +195,53 @@ class _AuthScreenState extends State<AuthScreen> {
             }),
           ),
           const SizedBox(height: 16),
-          AutofillGroup(
-            child: Column(
-              children: [
-                if (_signup) ...[
-                  Row(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Expanded(
-                        child: _box(_first, 'First name', 'first_name',
-                            capitals: TextCapitalization.words, autofill: AutofillHints.givenName),
+          Form(
+            key: _form,
+            child: AutofillGroup(
+              child: Column(
+                children: [
+                  if (_signup) ...[
+                    Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        for (final (i, (controller, label, field, autofill)) in [
+                          (_first, 'First name', 'first_name', AutofillHints.givenName),
+                          (_last, 'Last name', 'last_name', AutofillHints.familyName),
+                        ].indexed) ...[
+                          if (i > 0) const SizedBox(width: 12),
+                          Expanded(
+                            child: _box(controller, label, field,
+                                check: checkName, formatters: nameOnly, capitals: TextCapitalization.words, autofill: autofill),
+                          ),
+                        ],
+                      ],
+                    ),
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 12),
+                      child: PhoneField(
+                        controller: _phone,
+                        label: 'Mobile number (optional)',
+                        error: _fieldErrors['phone']?.first,
+                        onChanged: (_) => _changed('phone'),
                       ),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: _box(_last, 'Last name', 'last_name',
-                            capitals: TextCapitalization.words, autofill: AutofillHints.familyName),
-                      ),
-                    ],
+                    ),
+                  ],
+                  _box(_email, 'Email', 'email',
+                      check: checkEmail, formatters: emailOnly, keyboard: TextInputType.emailAddress, autofill: AutofillHints.email),
+                  PasswordField(
+                    // Not the same box, so an error of one doesn't stay on the other.
+                    key: ValueKey(_signup),
+                    controller: _password,
+                    label: 'Password',
+                    helper: _signup ? 'At least 8 characters' : null,
+                    check: _signup ? checkPassword : null,
+                    error: _fieldErrors['password']?.first,
+                    autofill: _signup ? AutofillHints.newPassword : AutofillHints.password,
+                    onChanged: (_) => _changed('password'),
+                    onSubmitted: _submit,
                   ),
-                  _box(_phone, 'Mobile number', 'phone',
-                      hint: '0917 123 4567', keyboard: TextInputType.phone, autofill: AutofillHints.telephoneNumber),
                 ],
-                _box(_email, 'Email', 'email', keyboard: TextInputType.emailAddress, autofill: AutofillHints.email),
-                PasswordField(
-                  controller: _password,
-                  label: 'Password',
-                  helper: _signup ? 'At least 8 characters' : null,
-                  error: _fieldErrors['password']?.first,
-                  autofill: _signup ? AutofillHints.newPassword : AutofillHints.password,
-                  onChanged: (_) => setState(() => _fieldErrors = {..._fieldErrors}..remove('password')),
-                  onSubmitted: _submit,
-                ),
-              ],
+              ),
             ),
           ),
           if (!_signup)

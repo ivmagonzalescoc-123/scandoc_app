@@ -426,12 +426,15 @@ class SignUpDetails {
   const SignUpDetails({
     required this.firstName,
     required this.lastName,
-    required this.phone,
+    this.phone,
     required this.email,
     required this.password,
   });
 
-  final String firstName, lastName, phone, email, password;
+  final String firstName, lastName, email, password;
+
+  /// Like +639171234567, or null: a number is optional.
+  final String? phone;
 }
 
 /// A sign-up that waits for the code from the email.

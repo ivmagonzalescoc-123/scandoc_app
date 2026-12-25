@@ -9,8 +9,9 @@ something is finished. How things work is in [README.md](README.md) and in `../s
 - The API is live at `https://scandoc-api-x4a4.onrender.com` (Render, database on TiDB Cloud). Every push to its `main`
   goes live and runs the migrations.
 - ScanDoc is a **beta, shared as an Android APK only**. It is not in any app store.
-- Newest APK: `build/app/outputs/flutter-apk/ScanDoc-beta.apk`, version 0.4.0+6, built on December 25, 2026, with test ads,
-  signed with the debug key of Ivan's PC. The API it needs is live.
+- Newest APK: `build/app/outputs/flutter-apk/ScanDoc-beta.apk`, version 0.4.1+7, built on December 25, 2026, with test ads,
+  signed with the debug key of Ivan's PC. The API it
+  needs is live.
 
 ## Decided
 
@@ -23,12 +24,16 @@ something is finished. How things work is in [README.md](README.md) and in `../s
 - **A voucher can go straight to chosen people**, without a code (Ivan's wish, December 25, 2026). It starts right away.
 - The tab bar is navy with a notch, and the open tab's icon in a circle (Ivan's design). No line above the icon.
 - **Moderators can use every announcement tool** (Ivan's wish): discounts, memos, banners and app updates.
+- A closed banner comes back when the app is opened again or someone logs in (Ivan's wish, December 25, 2026).
 - Drawing and signing are Premium, or one ad per document.
 - Sign-up codes are sent from a Gmail account through the Gmail API. It is not "Continue with Google".
 - A forgotten password is reset with a code by email too (Ivan's wish, December 25, 2026). This also works for staff, so the
   email of every admin must be a real mailbox that only they can open.
 - Word and PowerPoint export is Premium and made on the phone (December 25, 2026). No online converter, because files stay
   on the phone. Excel is left out until the app can recognize tables.
+- A mobile number is optional, because people log in with their email, and belongs to one account (Ivan's wish, December 25,
+  2026). It has the flag and calling code in front, from where the phone is, else +63, and can be changed under Profile.
+  Accounts from before this rule may share a number and keep it. Every box takes only what belongs in it.
 - Phones are blocked by a device ID, because Android hides MAC addresses. People without an account are not tracked.
 - Moderators can see activity and block too. Revenue is for admins only.
 - **Nobody can change the main admin's account** (Ivan's wish, December 25, 2026): the admin with `ADMIN_EMAIL` in Render, so
@@ -43,8 +48,8 @@ something is finished. How things work is in [README.md](README.md) and in `../s
   under Settings.
 - People see their own logins and password guessing, but not what the anti-cheat finds.
 - **Notifications are only for important things about someone's own account** (Ivan's wish, December 25, 2026): Premium, vouchers
-  and security. They share the bell with memos, in their own tab, with a red dot for what is new. A memo says if it is from
-  an admin or a moderator.
+  and security. They share the bell with memos, in their own tab. The red dot is on the bell and the tabs, never beside a
+  message. A memo says if it is from an admin or a moderator.
 
 ## Plan
 
@@ -54,6 +59,8 @@ The automated tests pass, but none of this has been tried on a phone yet:
 
 - [ ] Sign up with a new email: the code arrives, then the welcome animation. If no code is asked for,
       `GOOGLE_REFRESH_TOKEN` is missing in Render. For other errors, look at Render's logs.
+- [ ] Sign-up shows the Philippine flag and +63, and takes 10 digits starting with 9. Tap the flag to see the list of countries.
+      Also sign up without a number, and add one later under Profile. A second account can't use the same number
 - [ ] Log out and use "Forgot password?": the code arrives, the new password works, and a second phone is logged out
 - [ ] Admin > Activity shows the sign-up with the time, IP address and phone, and doesn't mark the app as changed
 - [ ] Block and unblock a second phone
@@ -71,7 +78,8 @@ The automated tests pass, but none of this has been tried on a phone yet:
 - [ ] Save a scan as Word and as PowerPoint, and open both on the phone and in Google Docs
 - [ ] The bell: redeem a voucher and give Premium to another account. Both see it under Notifications with a red dot the next time
       they open the app, and the dot goes away after looking. A memo shows "From Admin" or "From Moderator" above it
-- [ ] Admin > Announce: a discount for some days, a memo, a banner (close it with X), and a version higher than the phone's
+- [ ] Admin > Announce: a discount for some days, a memo, a banner (close it with X, and it's back after
+      restarting the app), and a version higher than the phone's
 - [ ] Admin > Users: the Members and Staff tabs, sorting by last seen, and "Main admin" beside Ivan's own account. If it is
       beside another account, set `ADMIN_EMAIL` in Render
 - [ ] Admin > Vouchers: the categories, export codes as a table and open it in Google Sheets, and give Premium to two
@@ -99,7 +107,8 @@ ID, so phone blocks stop working, and testers must uninstall once, which deletes
 - [ ] Build with real ads: leave out `UNITY_TEST_MODE=true`
 - [ ] Have the terms (`lib/terms.dart`) checked against the Data Privacy Act of 2012. They are a draft,
       and say that Google sends the sign-up code, but not yet the code for a forgotten password. They also say that only staff see
-      failed logins, but since version 0.4 the owner of the account sees them too, with the phone and address. The app also asks for news when it opens without an account
+      failed logins, but since version 0.4 the owner of the account sees them too, with the phone and address, and they ask for a
+      mobile number, which is optional since 0.4.1. The app also asks for news when it opens without an account
 - [ ] Add "Delete my account" to the app and the API
 
 ### Later, if wanted
@@ -128,6 +137,7 @@ Then copy `app-release.apk` to `ScanDoc-beta.apk` in the same folder. If the API
 - Ivan always commits and pushes himself. Don't do it; tell him when the API and the app are ready, and which goes first.
 - The PC has 8 GB of memory: don't run the tests, `dart analyze` and a build at the same time. Two `flutter test` runs at
   once break the build folder.
+- Stopping `flutter build` leaves Gradle running: it keeps building and uses about 3 GB. Stop its `java` process too.
 - The API needs PHP 8.3 (`C:\laragon\bin\php\php-8.3.30-Win32-vs16-x64\php.exe`). The `php` in the PATH is 8.2 and fails.
 - Don't declare the CAMERA permission: the scanner stops working (see `AndroidManifest.xml`).
 - When the terms change, change the version in `lib/terms.dart` and in the API's `config/membership.php`.

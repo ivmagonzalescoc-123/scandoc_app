@@ -1,8 +1,10 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
+import '../../checks.dart';
 import '../../models.dart';
 import '../../state/membership_store.dart';
+import '../../widgets/checked_field.dart';
 import '../../widgets/glass.dart';
 import '../../widgets/common.dart';
 import 'admin_common.dart';
@@ -241,6 +243,14 @@ class _AddUserScreenState extends State<AddUserScreen> {
     super.dispose();
   }
 
+  /// Staff can do more, so their passwords are longer.
+  int get _least => _role == 'user' ? 8 : 12;
+  String? _checkPassword(String text) => checkPassword(text, least: _least);
+
+  bool get _ready =>
+      [_first, _last, _email, _password].every((c) => c.text.trim().isNotEmpty) &&
+      [checkName(_first.text), checkName(_last.text), checkEmail(_email.text), _checkPassword(_password.text)].every((p) => p == null);
+
   Future<void> _create() async {
     final created = await runAdminAction(
       context,
@@ -258,27 +268,33 @@ class _AddUserScreenState extends State<AddUserScreen> {
           padding: const EdgeInsets.all(16),
           children: [
             for (final (label, controller) in [('First name', _first), ('Last name', _last)]) ...[
-              TextField(
+              CheckedField(
                 controller: controller,
+                check: checkName,
+                formatters: nameOnly,
                 decoration: InputDecoration(labelText: label),
-                textCapitalization: TextCapitalization.words,
+                capitals: TextCapitalization.words,
+                action: TextInputAction.next,
+                onChanged: (_) => setState(() {}),
               ),
               const SizedBox(height: 12),
             ],
-            TextField(
+            CheckedField(
               controller: _email,
+              check: checkEmail,
+              formatters: emailOnly,
               decoration: const InputDecoration(labelText: 'Email'),
-              keyboardType: TextInputType.emailAddress,
-              autocorrect: false,
+              keyboard: TextInputType.emailAddress,
+              action: TextInputAction.next,
+              onChanged: (_) => setState(() {}),
             ),
             const SizedBox(height: 12),
-            TextField(
+            PasswordField(
               controller: _password,
-              obscureText: true,
-              decoration: InputDecoration(
-                labelText: 'Password',
-                helperText: 'At least ${_role == 'user' ? 8 : 12} characters. Give it to this person privately.',
-              ),
+              label: 'Password',
+              check: _checkPassword,
+              helper: 'At least $_least characters. Give it to this person privately.',
+              onChanged: (_) => setState(() {}),
             ),
             const SizedBox(height: 16),
             SegmentedButton<String>(
@@ -291,7 +307,7 @@ class _AddUserScreenState extends State<AddUserScreen> {
               onSelectionChanged: (s) => setState(() => _role = s.first),
             ),
             const SizedBox(height: 20),
-            FilledButton(onPressed: _create, child: const Text('Create account')),
+            FilledButton(onPressed: _ready ? _create : null, child: const Text('Create account')),
           ],
         ),
       );

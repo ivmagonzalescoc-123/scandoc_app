@@ -84,10 +84,18 @@ until the paid period ends.
 
 ## Signing up
 
-People give their name, mobile number, email and password, agree to the terms, and enter the code sent to their email
+People give their name, email and password, and a mobile number if they like, agree to the terms, and enter the code sent to their email
 (set up in `../scandoc-api/README.md` under "Email codes"). The terms are in `lib/terms.dart`: when they change, change
 `termsVersion` there and `terms_version` in the API's `config/membership.php`, and everyone is asked again. Details about
 the phone (`services/device.dart`) are only sent for people who agreed.
+
+**Mobile numbers** (`widgets/phone_field.dart`) have the flag and calling code in front. The country starts as the one the phone is in,
+from its mobile network, SIM or time zone (no location permission, and it isn't sent), or else the Philippines, and can be changed.
+The box takes no more digits than that country has (`services/countries.dart`, from Google's libphonenumber). Philippine numbers
+are 9 and nine more digits; 0917…, 63917… and +63917… are read too. A number is optional and belongs to one account. It is added,
+changed or removed under Profile.
+
+**Checks on inputs** are in `checks.dart`, and `CheckedField` shows them when someone leaves a box. The API checks everything again.
 
 **Forgot password?** on the login screen sends a code to the email, and the code sets a new password
 (`forgot_password_screen.dart`). It needs the same setup; without it, staff can reset the password under Admin.
@@ -106,7 +114,8 @@ The bell on the home page opens the inbox (`inbox_screen.dart`), with two tabs:
   (`app/Support/Notices.php`), so a new kind doesn't need a new app.
 - **Memos** come from staff, in a colored card with "From Admin" or "From Moderator" above the text.
 
-A red dot on the bell, on the tab and beside each item shows what is new. It goes away once the tab was opened. What was seen
+A red dot on the bell and on a tab shows that something is new, and new items have a bold title. A tab's dot goes away once the
+tab was open for 2 seconds, and the bell's dot when nothing is new on either tab. What was seen
 is kept on the phone, so a second phone shows it as new again. All of it is loaded when the app opens. These are not push
 notifications: a closed app shows nothing.
 
@@ -136,7 +145,8 @@ Under Admin > Announce, admins and moderators can:
   for first-time subscribers. The largest one counts. A person's own price is on their page under Admin > Users.
 - **Memos:** a message everyone with an account sees once when they open the app, and can read again behind the bell. It says
   if an admin or a moderator wrote it, but not their name.
-- **Banners:** promotion pictures on the home page, until someone closes them on their phone. They can open a link.
+- **Banners:** promotion pictures on the home page. The X hides one until the app is opened again (also after 30 minutes in the
+  background) or someone logs in. They can open a link.
 - **App updates:** a version and the link to its APK. Older versions ask to update every time the app is opened (again after
   30 minutes in the background), with a "Later" button.
 
@@ -178,6 +188,7 @@ lib/
   config.dart                  API address, Unity Ads IDs
   theme.dart                   Colours, type and glass style
   terms.dart                   Terms and Privacy Policy, and their version
+  checks.dart                  What is wrong with a name, email, password or link
   models.dart                  ScanPage, ScanDocument, ApiUser
   services/
     scanner.dart               Native scanner + PDF import
@@ -190,6 +201,7 @@ lib/
     exporter.dart              Save / share PDFs, Word, PowerPoint and pictures
     ads.dart                   Rewarded ads
     device.dart                What the phone tells the API about itself
+    phone.dart, countries.dart Mobile numbers, and every country's calling code and length
     storage.dart               App storage for page images and the document list
     api.dart                   Client for the ScanDoc API
   state/

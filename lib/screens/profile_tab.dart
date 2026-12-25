@@ -6,11 +6,13 @@ import 'package:provider/provider.dart';
 import '../config.dart';
 import '../models.dart';
 import '../services/api.dart';
+import '../services/phone.dart';
 import '../services/scanner.dart';
 import '../state/membership_store.dart';
 import '../theme.dart';
 import '../widgets/common.dart';
 import '../widgets/glass.dart';
+import '../widgets/phone_field.dart';
 import '../widgets/voucher.dart';
 import 'auth_screen.dart';
 
@@ -145,10 +147,13 @@ class _ProfileTabState extends State<ProfileTab> {
                 ),
                 const Divider(height: 1),
                 ListTile(title: const Text('Email'), subtitle: Text(user.email)),
-                if (user.phone != null) ...[
-                  const Divider(height: 1),
-                  ListTile(title: const Text('Mobile number'), subtitle: Text(user.phone!)),
-                ],
+                const Divider(height: 1),
+                ListTile(
+                  title: const Text('Mobile number'),
+                  subtitle: Text(user.phone == null ? 'Add your number (optional)' : showPhone(user.phone!)),
+                  trailing: Icon(user.phone == null ? Icons.add : Icons.chevron_right),
+                  onTap: () => editPhone(context, user),
+                ),
               ],
             ),
           ),

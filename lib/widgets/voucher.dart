@@ -92,6 +92,8 @@ class _RedeemFormState extends State<_RedeemForm> {
                     autocorrect: false,
                     enableSuggestions: false,
                     inputFormatters: [
+                      FilteringTextInputFormatter.allow(RegExp('[A-Za-z0-9 -]')),
+                      LengthLimitingTextInputFormatter(20),
                       TextInputFormatter.withFunction((_, now) => now.copyWith(text: now.text.toUpperCase())),
                     ],
                     style: const TextStyle(

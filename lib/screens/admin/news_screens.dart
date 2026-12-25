@@ -1,11 +1,14 @@
+import 'dart:typed_data';
+
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 
+import '../../checks.dart';
 import '../../models.dart';
 import '../../services/api.dart';
 import '../../services/scanner.dart';
 import '../../state/news_store.dart';
+import '../../widgets/checked_field.dart';
 import '../../widgets/common.dart';
 import '../../widgets/glass.dart';
 import '../inbox_screen.dart';
@@ -153,17 +156,16 @@ Widget _field(
   int lines = 1,
   String? hint,
   TextInputType? keyboard,
-  List<TextInputFormatter>? formatters,
+  String? Function(String)? check,
 }) =>
-    TextField(
+    CheckedField(
       controller: controller,
+      check: check,
       maxLength: maxLength,
-      minLines: lines,
-      maxLines: lines == 1 ? 1 : 10,
-      keyboardType: keyboard,
-      inputFormatters: formatters,
+      lines: lines,
+      keyboard: keyboard,
       autocorrect: keyboard == null,
-      textCapitalization: keyboard == null ? TextCapitalization.sentences : TextCapitalization.none,
+      capitals: keyboard == null ? TextCapitalization.sentences : TextCapitalization.none,
       decoration: InputDecoration(labelText: label, hintText: hint, alignLabelWithHint: true),
       onChanged: (_) => onChanged(),
     );
@@ -315,7 +317,7 @@ class _DiscountFormState extends State<_DiscountForm> {
         TextField(
           controller: _percent,
           keyboardType: TextInputType.number,
-          inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+          inputFormatters: digitsOnly(2),
           decoration: InputDecoration(
             labelText: 'Percent off',
             suffixText: '%',
@@ -509,7 +511,7 @@ class _BannerFormState extends State<_BannerForm> {
     final picture = _picture;
     return _Form(
       action: 'Show on the home page',
-      save: picture == null
+      save: picture == null || checkLink(_link.text) != null
           ? null
           : (api, token) => api.createBanner(token, picture, link: _link.text.trim(), days: _days),
       children: [
@@ -525,7 +527,7 @@ class _BannerFormState extends State<_BannerForm> {
         ),
         const Text('Wide pictures look best, such as 1200 by 500.'),
         _field(_link, 'Link to open (optional)',
-            hint: 'https://…', keyboard: TextInputType.url, onChanged: () => setState(() {})),
+            hint: 'https://…', check: checkLink, keyboard: TextInputType.url, onChanged: () => setState(() {})),
         _Choice(
           'Show it for',
           const {null: 'No limit', 7: '7 days', 14: '14 days', 30: '30 days'},
@@ -593,7 +595,10 @@ class _ReleaseFormState extends State<_ReleaseForm> {
     final installed = context.read<NewsStore>().installed;
     return _Form(
       action: 'Announce',
-      save: _version.text.trim().isEmpty || _link.text.trim().isEmpty
+      save: _version.text.trim().isEmpty ||
+              _link.text.trim().isEmpty ||
+              checkVersion(_version.text) != null ||
+              checkLink(_link.text) != null
           ? null
           : (api, token) => api.createRelease(
                 token,
@@ -607,9 +612,9 @@ class _ReleaseFormState extends State<_ReleaseForm> {
           '${installed.isEmpty ? '' : ' This phone has $installed.'}',
         ),
         _field(_version, 'Version',
-            hint: '0.3.0', maxLength: 20, keyboard: TextInputType.text, onChanged: () => setState(() {})),
+            hint: '0.3.0', check: checkVersion, maxLength: 20, keyboard: TextInputType.text, onChanged: () => setState(() {})),
         _field(_link, 'Link to the APK',
-            hint: 'https://…', keyboard: TextInputType.url, onChanged: () => setState(() {})),
+            hint: 'https://…', check: checkLink, keyboard: TextInputType.url, onChanged: () => setState(() {})),
         _field(_notes, 'What is new (optional)', maxLength: 1000, lines: 3, onChanged: () => setState(() {})),
       ],
     );

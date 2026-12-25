@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
@@ -8,7 +10,8 @@ import '../widgets/glass.dart';
 import 'login_activity_screen.dart';
 import 'upgrade_screen.dart';
 
-/// Shows that something is new. The same red on light and dark.
+/// Shows on the bell and on a tab that something is new. The same red on light
+/// and dark.
 const newDotColor = Color(0xFFE5252A);
 
 class NewDot extends StatelessWidget {
@@ -26,7 +29,7 @@ class NewDot extends StatelessWidget {
 }
 
 /// What happened to someone's own account, and the memos from staff to
-/// everyone. Looking at a tab marks what is on it as read.
+/// everyone. A tab has a red dot until what is on it was read.
 class InboxScreen extends StatefulWidget {
   const InboxScreen({super.key, this.memos = false});
 
@@ -41,7 +44,13 @@ class _InboxScreenState extends State<InboxScreen> with SingleTickerProviderStat
   late final NewsStore _news = context.read<NewsStore>();
   late final TabController _tabs;
 
-  /// New when they were shown, so they still stand out until this is closed.
+  /// How long a tab is open before what is on it counts as read. Without it
+  /// nobody would see the dot of the tab this starts with.
+  static const _readAfter = Duration(seconds: 2);
+  Timer? _reading;
+  int? _readingTab;
+
+  /// New when they were shown, so their titles stay bold until this is closed.
   final _newNotices = <String>{};
   final _newMemos = <int>{};
 
@@ -59,6 +68,7 @@ class _InboxScreenState extends State<InboxScreen> with SingleTickerProviderStat
 
   @override
   void dispose() {
+    _reading?.cancel();
     _news.removeListener(_look);
     _tabs.dispose();
     super.dispose();
@@ -66,13 +76,18 @@ class _InboxScreenState extends State<InboxScreen> with SingleTickerProviderStat
 
   void _look() {
     if (!mounted || _tabs.indexIsChanging) return;
-    if (_tabs.index == 0) {
-      _newNotices.addAll([for (final n in _news.notices) if (_news.isNew(n)) n.id]);
-      _news.markSeen();
-    } else {
-      _newMemos.addAll([for (final m in _news.memos) if (_news.isUnread(m)) m.id]);
-      _news.markRead(_news.memos);
-    }
+    final memos = _tabs.index == 1;
+    setState(() {
+      if (memos) {
+        _newMemos.addAll([for (final m in _news.memos) if (_news.isUnread(m)) m.id]);
+      } else {
+        _newNotices.addAll([for (final n in _news.notices) if (_news.isNew(n)) n.id]);
+      }
+    });
+    if (_readingTab != _tabs.index) _reading?.cancel();
+    _readingTab = _tabs.index;
+    if ((_reading?.isActive ?? false) || (memos ? _news.unread : _news.newNotices) == 0) return;
+    _reading = Timer(_readAfter, () => memos ? _news.markRead(_news.memos) : _news.markSeen());
   }
 
   @override
@@ -238,16 +253,10 @@ class _Title extends StatelessWidget {
   final bool isNew;
 
   @override
-  Widget build(BuildContext context) => Row(
-        children: [
-          Flexible(
-            child: Text(
-              text,
-              style: Theme.of(context).textTheme.bodyLarge?.copyWith(fontWeight: isNew ? FontWeight.w800 : FontWeight.w600),
-            ),
-          ),
-          if (isNew) ...[const SizedBox(width: 8), const NewDot()],
-        ],
+  Widget build(BuildContext context) => Text(
+        text,
+        semanticsLabel: isNew ? 'New: $text' : null,
+        style: Theme.of(context).textTheme.bodyLarge?.copyWith(fontWeight: isNew ? FontWeight.w800 : FontWeight.w600),
       );
 }
 

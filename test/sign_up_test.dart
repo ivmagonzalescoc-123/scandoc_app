@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
@@ -48,8 +49,8 @@ void main() {
         sent.add(req);
         final body = req.body.isEmpty ? const {} : jsonDecode(req.body) as Map;
         switch (req.url.path.split('/api').last) {
-          case '/auth/register' when body['phone'] == '12':
-            return _json({'message': 'x', 'errors': {'phone': ['Enter a mobile number like 0917 123 4567.']}}, 422);
+          case '/auth/register' when body['phone'] == '+639170000000':
+            return _json({'message': 'x', 'errors': {'phone': ['This number can’t be used.']}}, 422);
           case '/auth/register' when needsCode:
             return _json({'sign_up': 'token-${sent.length}', 'email': body['email']}, 202);
           case '/auth/register/verify' when body['code'] != '123456':
@@ -94,7 +95,7 @@ void main() {
     await tester.tap(find.text('Sign up'));
     await tester.pumpAndSettle();
     for (final (label, text) in [
-      ('First name', 'Ana'), ('Last name', 'Cruz'), ('Mobile number', phone), ('Email', 'Ana@example.com '), ('Password', 'secret-pass'),
+      ('First name', 'Ana'), ('Last name', 'Cruz'), ('Mobile number (optional)', phone), ('Email', 'Ana@example.com '), ('Password', 'secret-pass'),
     ]) {
       await tester.enterText(find.widgetWithText(TextField, label), text);
     }
@@ -112,7 +113,7 @@ void main() {
     await tester.tap(create());
     await tester.pumpAndSettle();
     expect(jsonDecode(sent.last.body), {
-      'first_name': 'Ana', 'last_name': 'Cruz', 'phone': '0917 123 4567', 'email': 'ana@example.com',
+      'first_name': 'Ana', 'last_name': 'Cruz', 'phone': '+639171234567', 'email': 'ana@example.com',
       'password': 'secret-pass', 'terms_version': termsVersion, 'device_name': 'Android device',
     });
     expect(find.text('Check your email'), findsOneWidget);
@@ -144,27 +145,90 @@ void main() {
 
   testWidgets('without codes on the server the welcome comes at once, also without animations', (tester) async {
     needsCode = false;
+    // Also without a mobile number.
     tester.platformDispatcher.accessibilityFeaturesTestValue = const FakeAccessibilityFeatures(disableAnimations: true);
     addTearDown(tester.platformDispatcher.clearAccessibilityFeaturesTestValue);
     await pump(tester);
-    await fillIn(tester);
+    await fillIn(tester, phone: '');
     await tester.tap(find.byType(Checkbox));
     await tester.pump();
     await tester.tap(create());
     await tester.pumpAndSettle();
+    expect((jsonDecode(sent.firstWhere((r) => r.url.path.endsWith('/auth/register')).body) as Map)['phone'], isNull);
     expect(find.text('Welcome, Ana'), findsOneWidget);
   });
 
   testWidgets('a mistake is shown at its box', (tester) async {
     await pump(tester);
-    await fillIn(tester, phone: '12');
+    await fillIn(tester, phone: '0917 000 0000');
     await tester.tap(find.byType(Checkbox));
     await tester.pump();
     await tester.tap(create());
     await tester.pumpAndSettle();
-    final box = tester.widget<TextField>(find.widgetWithText(TextField, 'Mobile number'));
-    expect(box.decoration!.errorText, 'Enter a mobile number like 0917 123 4567.');
+    TextField box(String label) => tester.widget<TextField>(find.widgetWithText(TextField, label));
+    expect(box('Mobile number (optional)').decoration!.errorText, 'This number can’t be used.');
     expect(find.byIcon(Icons.error_outline), findsNothing);
+
+    // Mistakes the app sees itself are not sent.
+    final before = sent.length;
+    for (final (label, text, problem) in [
+      ('Mobile number (optional)', '0917 123', 'Enter all 10 digits after +63.'),
+      ('Mobile number (optional)', '8123 4567', 'Start with 9, like 917 123 4567.'),
+      ('Email', 'ana@gmail', 'Enter a full email address, like ana@gmail.com.'),
+      ('Password', 'short', 'Use at least 8 characters'),
+      ('Last name', '-', 'Use letters.'),
+    ]) {
+      final right = box(label).controller!.text;
+      await tester.enterText(find.widgetWithText(TextField, label), text);
+      await tester.pump();
+      // Not while someone is still typing.
+      expect(find.text(problem), findsNothing);
+      await tester.ensureVisible(create());
+      await tester.tap(create());
+      await tester.pumpAndSettle();
+      expect(find.text(problem), findsOneWidget);
+      await tester.enterText(find.widgetWithText(TextField, label), right);
+      await tester.pumpAndSettle();
+      expect(find.text(problem), findsNothing);
+    }
+    expect(sent, hasLength(before));
+  });
+
+  testWidgets('a box takes only what belongs in it', (tester) async {
+    await pump(tester);
+    await fillIn(tester, phone: '0917 123 45678');
+    TextEditingController text(String label) => tester.widget<TextField>(find.widgetWithText(TextField, label)).controller!;
+    expect(find.text('+63'), findsOneWidget);
+    expect(text('Mobile number (optional)').text, '917 123 4567');
+    await tester.enterText(find.widgetWithText(TextField, 'First name'), 'Ma. José2 <3');
+    expect(text('First name').text, 'Ma. José ');
+    await tester.enterText(find.widgetWithText(TextField, 'Email'), 'ana @example.com');
+    expect(text('Email').text, 'ana@example.com');
+  });
+
+  testWidgets('the country can be changed, and starts where the phone is', (tester) async {
+    const channel = MethodChannel('scandoc/device');
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, (call) async => call.method == 'country' ? 'SG' : null);
+    addTearDown(() => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, null));
+    await pump(tester);
+    await fillIn(tester, phone: '8123 45678');
+    final phone = find.widgetWithText(TextField, 'Mobile number (optional)');
+    expect(find.text('+65'), findsOneWidget);
+    expect(tester.widget<TextField>(phone).controller!.text, '812 345 67');
+
+    await tester.tap(find.text('+65'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), 'phil');
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Philippines'));
+    await tester.pumpAndSettle();
+    expect(find.text('+63'), findsOneWidget);
+    await tester.enterText(phone, '9181234567');
+    await tester.tap(find.byType(Checkbox));
+    await tester.pump();
+    await tester.tap(create());
+    await tester.pumpAndSettle();
+    expect((jsonDecode(sent.last.body) as Map)['phone'], '+639181234567');
   });
 
   testWidgets('a forgotten password is replaced with the code from the email', (tester) async {

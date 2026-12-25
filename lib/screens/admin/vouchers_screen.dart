@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../../checks.dart';
 import '../../models.dart';
 import '../../services/api.dart';
 import '../../services/exporter.dart';
@@ -585,7 +586,6 @@ class _NewVoucherFormState extends State<_NewVoucherForm> {
     final days = int.tryParse(_days.text);
     final usesOk = uses >= 1 && uses <= 10000;
     final daysOk = _days.text.isEmpty || (days != null && days >= 1 && days <= 3650);
-    final digits = [FilteringTextInputFormatter.digitsOnly];
 
     return Padding(
       padding: const EdgeInsets.fromLTRB(20, 4, 20, 8),
@@ -635,7 +635,7 @@ class _NewVoucherFormState extends State<_NewVoucherForm> {
                     textAlign: TextAlign.center,
                     decoration: InputDecoration(errorText: usesOk ? null : 'From 1 to 10000'),
                     keyboardType: TextInputType.number,
-                    inputFormatters: digits,
+                    inputFormatters: digitsOnly(5),
                     onChanged: (_) => setState(() {}),
                   ),
                 ),
@@ -670,7 +670,7 @@ class _NewVoucherFormState extends State<_NewVoucherForm> {
                 errorText: daysOk ? null : 'From 1 to 3650',
               ),
               keyboardType: TextInputType.number,
-              inputFormatters: digits,
+              inputFormatters: digitsOnly(4),
               onChanged: (_) => setState(() {}),
             ),
             const SizedBox(height: 20),
