@@ -292,7 +292,7 @@ class EventTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final loc = MaterialLocalizations.of(context);
-    final until = event.expiresAt == null ? '' : ' · until ${loc.formatMediumDate(event.expiresAt!)}';
+    final until = event.expiresAt == null ? '' : ' · until ${loc.formatShortDate(event.expiresAt!)}';
     final amount = event.amountCents ?? 0;
     return ListTile(
       leading: Icon(

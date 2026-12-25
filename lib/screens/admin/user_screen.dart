@@ -82,7 +82,7 @@ class UserScreen extends StatelessWidget {
               const SizedBox(height: 12),
               Text(
                 'Send it to ${account.name} (${account.email}) now. It is shown only once, and can be changed '
-                'under Profile after logging in.',
+                'under Settings after logging in.',
                 style: TextStyle(color: Theme.of(sheet).colorScheme.onSurfaceVariant),
               ),
               const SizedBox(height: 16),
@@ -120,7 +120,7 @@ class UserScreen extends StatelessWidget {
               ? 'Free'
               : account.isPermanent
                   ? 'Permanent Premium'
-                  : '${periodLabel(account.period)} Premium until ${loc.formatMediumDate(account.expiresAt!.toLocal())}';
+                  : '${periodLabel(account.period)} Premium until ${loc.formatShortDate(account.expiresAt!.toLocal())}';
 
           return [
             Text(account.name, style: Theme.of(context).textTheme.headlineSmall),
@@ -246,7 +246,7 @@ class UserScreen extends StatelessWidget {
             ] else
               Text(
                 account.id == myId
-                    ? 'This is your account. You can change it under Profile.'
+                    ? 'This is your account. You can change it under Profile and Settings.'
                     : user.mainAdmin
                         ? 'This is the main admin. Nobody else can change this account.'
                         : 'Only admins can change the accounts of staff.',

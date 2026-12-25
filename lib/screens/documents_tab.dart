@@ -22,8 +22,9 @@ import 'page_editor_screen.dart';
 
 /// Runs the scanner and reports problems. Returns image paths, or [] if cancelled.
 Future<List<String>> runScanner(BuildContext context, ScanMode mode, {bool enhance = true}) async {
+  final limited = context.read<MembershipStore>().limitsPages;
   try {
-    return await scanDocuments(mode, enhance: enhance);
+    return await scanDocuments(mode, enhance: enhance, limited: limited);
   } on CameraDeniedException {
     if (context.mounted) {
       showMessage(
@@ -65,7 +66,7 @@ class _DocumentsTabState extends State<DocumentsTab> {
 
   Future<void> _scan(ScanMode mode) => _capture(
         () => runScanner(context, mode),
-        (store, images) => store.createFromScan(images),
+        (store, images, progress) => store.createFromScan(images, onProgress: progress),
       );
 
   void _start(CaptureMode mode) {
@@ -74,15 +75,25 @@ class _DocumentsTabState extends State<DocumentsTab> {
           CaptureMode.idCard => _scanCard(),
           CaptureMode.book => _capture(
               () => runScanner(context, ScanMode.batch),
-              (store, images) => store.createFromBook(images),
+              (store, images, progress) => store.createFromBook(images, onProgress: progress),
             ),
           CaptureMode.receipt => _capture(
               () => runScanner(context, ScanMode.batch),
-              (store, images) => store.createFromScan(images, kind: 'Receipt', filter: PageFilter.blackWhite),
+              (store, images, progress) => store.createFromScan(
+                images,
+                kind: 'Receipt',
+                filter: PageFilter.blackWhite,
+                onProgress: progress,
+              ),
             ),
           CaptureMode.whiteboard => _capture(
               () => runScanner(context, ScanMode.batch),
-              (store, images) => store.createFromScan(images, kind: 'Whiteboard', filter: PageFilter.vivid),
+              (store, images, progress) => store.createFromScan(
+                images,
+                kind: 'Whiteboard',
+                filter: PageFilter.vivid,
+                onProgress: progress,
+              ),
             ),
         };
     mode.isFree ? run() : requirePremium(context, '${mode.label} scanning', run);
@@ -107,7 +118,7 @@ class _DocumentsTabState extends State<DocumentsTab> {
       ],
     );
     if (both == null || !mounted) return;
-    await _capture(() => _cardSides(both), (store, sides) => store.createFromCard(sides));
+    await _capture(() => _cardSides(both), (store, sides, _) => store.createFromCard(sides));
   }
 
   Future<List<String>> _cardSides(bool both) async {
@@ -196,13 +207,17 @@ class _DocumentsTabState extends State<DocumentsTab> {
 
   Future<void> _capture(
     Future<List<String>> Function() scan,
-    Future<ScanDocument> Function(DocumentsStore store, List<String> images) save,
+    Future<ScanDocument> Function(DocumentsStore store, List<String> images, void Function(int done) progress) save,
   ) async {
     setState(() => _busy = true);
     try {
       final images = await scan();
       if (images.isEmpty || !mounted) return;
-      final doc = await save(context.read<DocumentsStore>(), images);
+      final store = context.read<DocumentsStore>();
+      // A few pages are saved before anyone could read the progress.
+      final doc = images.length < 5
+          ? await save(store, images, (_) {})
+          : await withPages(context, 'Saving', images.length, (progress) => save(store, images, progress));
       await cleanScannerCache();
       if (mounted) _open(doc, edit: true);
     } catch (e) {
@@ -285,7 +300,7 @@ class _DocumentsTabState extends State<DocumentsTab> {
                         style: TextButton.styleFrom(foregroundColor: premiumText(context)),
                         child: const Text('Upgrade', style: TextStyle(fontWeight: FontWeight.w700)),
                       ),
-                    if (membership.user != null) const MemoBell(),
+                    if (membership.user != null) const InboxBell(),
                   ],
                 ),
                 const SizedBox(height: 16),

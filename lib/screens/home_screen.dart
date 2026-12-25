@@ -11,6 +11,7 @@ import '../widgets/news.dart';
 import 'admin/admin_tab.dart';
 import 'documents_tab.dart';
 import 'profile_tab.dart';
+import 'settings_tab.dart';
 import 'terms_screen.dart';
 
 class HomeScreen extends StatefulWidget {
@@ -71,7 +72,7 @@ class _HomeScreenState extends State<HomeScreen> {
     if (context.select<MembershipStore, bool>((m) => m.mustAcceptTerms)) return const AgreeScreen();
     final isStaff = context.select<MembershipStore, bool>((m) => m.isStaff);
     // The Admin tab disappears if the role is taken away while it is open.
-    final tab = isStaff || _tab < 2 ? _tab : 0;
+    final tab = isStaff || _tab < 3 ? _tab : 0;
     return AppScaffold(
       extendBody: true,
       body: IndexedStack(
@@ -79,8 +80,9 @@ class _HomeScreenState extends State<HomeScreen> {
         children: [
           const DocumentsTab(),
           const ProfileTab(),
+          const SettingsTab(),
           // Built only while open, so nothing is loaded until it is needed.
-          if (isStaff) tab == 2 ? const AdminTab() : const SizedBox(),
+          if (isStaff) tab == 3 ? const AdminTab() : const SizedBox(),
         ],
       ),
       bottomNavigationBar: NotchedNavBar(
@@ -89,6 +91,7 @@ class _HomeScreenState extends State<HomeScreen> {
         items: [
           (icon: Icons.description_outlined, selectedIcon: Icons.description, label: 'Documents'),
           (icon: Icons.account_circle_outlined, selectedIcon: Icons.account_circle, label: 'Profile'),
+          (icon: Icons.settings_outlined, selectedIcon: Icons.settings, label: 'Settings'),
           if (isStaff)
             (icon: Icons.admin_panel_settings_outlined, selectedIcon: Icons.admin_panel_settings, label: 'Admin'),
         ],

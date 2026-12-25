@@ -6,7 +6,7 @@ import 'package:provider/provider.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../models.dart';
-import '../screens/memos_screen.dart';
+import '../screens/inbox_screen.dart';
 import '../state/news_store.dart';
 import 'common.dart';
 
@@ -50,8 +50,10 @@ Future<void> showMemo(BuildContext context, Memo memo) async {
   final all = await showDialog<bool>(
     context: context,
     builder: (dialog) => AlertDialog(
-      icon: const Icon(Icons.campaign_outlined),
-      title: Text(memo.title),
+      title: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [MemoSender(memo), const SizedBox(height: 12), Text(memo.title)],
+      ),
       content: SingleChildScrollView(child: Text(memo.body)),
       actions: [
         if (others > 0) TextButton(onPressed: () => Navigator.pop(dialog, true), child: Text('See $others more')),
@@ -60,25 +62,26 @@ Future<void> showMemo(BuildContext context, Memo memo) async {
     ),
   );
   news.markRead([memo]);
-  if (all == true && context.mounted) openMemos(context);
+  if (all == true && context.mounted) openInbox(context, memos: true);
 }
 
-void openMemos(BuildContext context) =>
-    Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const MemosScreen()));
+void openInbox(BuildContext context, {bool memos = false}) =>
+    Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => InboxScreen(memos: memos)));
 
-/// A bell that counts the unread memos.
-class MemoBell extends StatelessWidget {
-  const MemoBell({super.key});
+/// A bell with a red dot while there is a new notification or memo.
+class InboxBell extends StatelessWidget {
+  const InboxBell({super.key});
 
   @override
   Widget build(BuildContext context) {
-    final unread = context.select<NewsStore, int>((n) => n.unread);
+    final count = context.select<NewsStore, int>((n) => n.newNotices + n.unread);
     return IconButton(
-      onPressed: () => openMemos(context),
-      tooltip: unread == 0 ? 'Memos' : 'Memos, $unread unread',
+      onPressed: () => openInbox(context),
+      tooltip: count == 0 ? 'Notifications' : 'Notifications, $count new',
       icon: Badge(
-        isLabelVisible: unread > 0,
-        label: Text('$unread'),
+        isLabelVisible: count > 0,
+        smallSize: 11,
+        backgroundColor: newDotColor,
         child: const Icon(Icons.notifications_outlined),
       ),
     );

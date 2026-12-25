@@ -9,8 +9,8 @@ something is finished. How things work is in [README.md](README.md) and in `../s
 - The API is live at `https://scandoc-api-x4a4.onrender.com` (Render, database on TiDB Cloud). Every push to its `main`
   goes live and runs the migrations.
 - ScanDoc is a **beta, shared as an Android APK only**. It is not in any app store.
-- Newest APK: `build/app/outputs/flutter-apk/ScanDoc-beta.apk`, version 0.3.0+5, built on December 25, 2026, with test ads,
-  signed with the debug key of Ivan's PC. It needs the API of the same day (four new migrations), so put that live first.
+- Newest APK: `build/app/outputs/flutter-apk/ScanDoc-beta.apk`, version 0.4.0+6, built on December 25, 2026, with test ads,
+  signed with the debug key of Ivan's PC. The API it needs is live.
 
 ## Decided
 
@@ -37,6 +37,14 @@ something is finished. How things work is in [README.md](README.md) and in `../s
 - **Editing is one page at a time, in full** (Ivan's wish, December 24, 2026): Edit never starts with selecting pages.
   Selecting is for the view of all pages, by holding one.
 - No cloud sharing of PDFs. Files stay on the phone.
+- **One scan stops at 50 pages. Premium can turn that off** under Settings (Ivan's wish, December 25, 2026), after a warning with
+  a countdown of 10 seconds. He needs it for his capstone of more than 160 pages.
+- Profile only shows who someone is and their Premium. Password, login activity, terms, the page limit and logging out are
+  under Settings.
+- People see their own logins and password guessing, but not what the anti-cheat finds.
+- **Notifications are only for important things about someone's own account** (Ivan's wish, December 25, 2026): Premium, vouchers
+  and security. They share the bell with memos, in their own tab, with a red dot for what is new. A memo says if it is from
+  an admin or a moderator.
 
 ## Plan
 
@@ -55,7 +63,14 @@ The automated tests pass, but none of this has been tried on a phone yet:
 - [ ] Import a PDF and tap Sign at the top: choose a page, place the signature, save the PDF
 - [ ] Edit a document of several pages: the first page opens in full, swiping is smooth, pinching out shows all pages, a tap
       opens one, holding selects several to delete together. Try "Apply to all" with a filter and with a signature
+- [ ] Settings: turn off the page limit (the button works after 10 seconds), scan the capstone, and save it as a PDF. Watch if the
+      phone gets slow. The first time takes some minutes, because the text of every page is read; it shows which page. If the app
+      closes while scanning, note the page and the phone
+- [ ] Save a PDF to Downloads and to Google Drive, and cancel once. This is new code (`saveFile` in `MainActivity.kt`)
+- [ ] Settings > Login activity: log in on a second phone, then look at the first one. It asks "Was this you?"
 - [ ] Save a scan as Word and as PowerPoint, and open both on the phone and in Google Docs
+- [ ] The bell: redeem a voucher and give Premium to another account. Both see it under Notifications with a red dot the next time
+      they open the app, and the dot goes away after looking. A memo shows "From Admin" or "From Moderator" above it
 - [ ] Admin > Announce: a discount for some days, a memo, a banner (close it with X), and a version higher than the phone's
 - [ ] Admin > Users: the Members and Staff tabs, sorting by last seen, and "Main admin" beside Ivan's own account. If it is
       beside another account, set `ADMIN_EMAIL` in Render
@@ -83,18 +98,22 @@ ID, so phone blocks stop working, and testers must uninstall once, which deletes
 - [ ] Add Ivan's own phones in the Unity dashboard (Testing > Add Test Device)
 - [ ] Build with real ads: leave out `UNITY_TEST_MODE=true`
 - [ ] Have the terms (`lib/terms.dart`) checked against the Data Privacy Act of 2012. They are a draft,
-      and say that Google sends the sign-up code, but not yet the code for a forgotten password. The app also asks for news when it opens without an account
+      and say that Google sends the sign-up code, but not yet the code for a forgotten password. They also say that only staff see
+      failed logins, but since version 0.4 the owner of the account sees them too, with the phone and address. The app also asks for news when it opens without an account
 - [ ] Add "Delete my account" to the app and the API
 
 ### Later, if wanted
 
-- **Real push notifications** for memos, which also show while the app is closed. Needs a free Firebase project from Ivan:
-  `google-services.json` in the app, and a service account key in Render. Memos now only show when the app is opened.
+- **Real push notifications**, which also show while the app is closed. Needs a free Firebase project from Ivan:
+  `google-services.json` in the app, and a service account key in Render. Notifications and memos now only show when the app is
+  opened.
+- Suggested for Settings on December 25, 2026, not decided yet: a backup file people save themselves (best before the new signing
+  key, which deletes scans), PDF size (small, normal, best), an app lock, and logging out other phones.
 - Online payments. `POST /api/subscription` gives Premium without payment on a local server only, and answers 503 online.
 
 ## Build the beta APK
 
-Raise `version` in `pubspec.yaml` first. It takes about 12 minutes.
+Raise `version` in `pubspec.yaml` first. It takes 3 to 12 minutes.
 
 ```
 flutter build apk --release --obfuscate --split-debug-info=build/symbols --target-platform android-arm,android-arm64 --dart-define=API_URL=https://scandoc-api-x4a4.onrender.com/api --dart-define=UNITY_TEST_MODE=true

@@ -7,16 +7,14 @@ import '../config.dart';
 import '../models.dart';
 import '../services/api.dart';
 import '../services/scanner.dart';
-import '../state/documents_store.dart';
 import '../state/membership_store.dart';
 import '../theme.dart';
 import '../widgets/common.dart';
 import '../widgets/glass.dart';
 import '../widgets/voucher.dart';
 import 'auth_screen.dart';
-import 'password_screen.dart';
-import 'terms_screen.dart';
 
+/// Who someone is, and their Premium. The rest is under Settings.
 class ProfileTab extends StatefulWidget {
   const ProfileTab({super.key});
 
@@ -90,29 +88,14 @@ class _ProfileTabState extends State<ProfileTab> {
     }
   }
 
-  Future<void> _signOut(bool premium) async {
-    final ok = await confirm(
-      context,
-      title: 'Log out?',
-      body: premium
-          ? 'Your documents stay on this device. Premium features stay locked until you log in again.'
-          : 'Your documents stay on this device.',
-      action: 'Log out',
-      destructive: true,
-    );
-    if (ok && mounted) await context.read<MembershipStore>().signOut();
-  }
-
   @override
   Widget build(BuildContext context) {
     final membership = context.watch<MembershipStore>();
-    final docs = context.watch<DocumentsStore>().documents;
     final user = membership.user;
     final premium = membership.isPremium && !freeForAll;
     final theme = Theme.of(context);
     final muted = theme.colorScheme.onSurfaceVariant;
     final loc = MaterialLocalizations.of(context);
-    final pageCount = docs.fold<int>(0, (sum, d) => sum + d.pages.length);
     final initials = (user?.name ?? '')
         .split(RegExp(r'\s+'))
         .where((w) => w.isNotEmpty)
@@ -166,14 +149,6 @@ class _ProfileTabState extends State<ProfileTab> {
                   const Divider(height: 1),
                   ListTile(title: const Text('Mobile number'), subtitle: Text(user.phone!)),
                 ],
-                const Divider(height: 1),
-                ListTile(
-                  title: const Text('Change password'),
-                  trailing: const Icon(Icons.chevron_right),
-                  onTap: () => Navigator.of(context).push(
-                    MaterialPageRoute<void>(builder: (_) => const PasswordScreen()),
-                  ),
-                ),
               ],
             ),
           ),
@@ -235,7 +210,7 @@ class _ProfileTabState extends State<ProfileTab> {
                         ),
                         const SizedBox(height: 6),
                         Text(
-                          user.isPermanent ? 'Never expires' : 'Active until ${loc.formatMediumDate(user.expiresAt!)}',
+                          user.isPermanent ? 'Never expires' : 'Active until ${loc.formatShortDate(user.expiresAt!)}',
                           style: TextStyle(color: muted),
                         ),
                         const SizedBox(height: 16),
@@ -277,31 +252,6 @@ class _ProfileTabState extends State<ProfileTab> {
                       ],
               ),
             ),
-          ),
-        ],
-        const SizedBox(height: 24),
-        const SectionTitle('On this device'),
-        Row(
-          children: [
-            Expanded(child: _Stat(docs.length, docs.length == 1 ? 'Document' : 'Documents')),
-            const SizedBox(width: 16),
-            Expanded(child: _Stat(pageCount, pageCount == 1 ? 'Page' : 'Pages')),
-          ],
-        ),
-        const SizedBox(height: 24),
-        Card(
-          child: ListTile(
-            title: const Text('Terms and Privacy Policy'),
-            trailing: const Icon(Icons.chevron_right),
-            onTap: () => openTerms(context),
-          ),
-        ),
-        if (user != null) ...[
-          const SizedBox(height: 24),
-          OutlinedButton.icon(
-            onPressed: () => _signOut(premium),
-            icon: const Icon(Icons.logout),
-            label: const Text('Log out'),
           ),
         ],
       ],
@@ -364,29 +314,6 @@ class _Avatar extends StatelessWidget {
               ),
             ],
           ),
-        ),
-      ),
-    );
-  }
-}
-
-class _Stat extends StatelessWidget {
-  const _Stat(this.value, this.label);
-
-  final int value;
-  final String label;
-
-  @override
-  Widget build(BuildContext context) {
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text('$value', style: Theme.of(context).textTheme.headlineMedium),
-            Text(label, style: TextStyle(color: Theme.of(context).colorScheme.onSurfaceVariant)),
-          ],
         ),
       ),
     );

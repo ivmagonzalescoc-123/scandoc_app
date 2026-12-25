@@ -112,7 +112,7 @@ void main() {
       child: const MaterialApp(home: HomeScreen()),
     ));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Profile'));
+    await tester.tap(find.text('Settings'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Change password'));
     await tester.pumpAndSettle();

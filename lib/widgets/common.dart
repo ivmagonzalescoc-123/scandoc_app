@@ -73,6 +73,12 @@ class SectionTitle extends StatelessWidget {
   }
 }
 
+String formatWhen(BuildContext context, DateTime time) {
+  final loc = MaterialLocalizations.of(context);
+  final clock = loc.formatTimeOfDay(TimeOfDay.fromDateTime(time));
+  return DateUtils.isSameDay(time, DateTime.now()) ? 'Today, $clock' : '${loc.formatShortMonthDay(time)}, $clock';
+}
+
 void showMessage(BuildContext context, String title, [String? body]) {
   showDialog<void>(
     context: context,
@@ -263,7 +269,17 @@ class _PasswordFieldState extends State<PasswordField> {
 }
 
 /// Shows a blocking progress dialog while [task] runs.
-Future<T> withProgress<T>(BuildContext context, String label, Future<T> Function() task) async {
+Future<T> withProgress<T>(BuildContext context, String label, Future<T> Function() task) =>
+    withSteps(context, label, (_) => task());
+
+/// Like [withProgress], for work that can take minutes. [task] gets a function
+/// that changes the text, to show how far it is.
+Future<T> withSteps<T>(
+  BuildContext context,
+  String label,
+  Future<T> Function(void Function(String label) say) task,
+) async {
+  final text = ValueNotifier(label);
   final navigator = Navigator.of(context, rootNavigator: true);
   showDialog<void>(
     context: context,
@@ -275,17 +291,29 @@ Future<T> withProgress<T>(BuildContext context, String label, Future<T> Function
           children: [
             const SizedBox(width: 24, height: 24, child: CircularProgressIndicator(strokeWidth: 3)),
             const SizedBox(width: 16),
-            Expanded(child: Text(label)),
+            Expanded(child: ValueListenableBuilder(valueListenable: text, builder: (_, label, _) => Text(label))),
           ],
         ),
       ),
     ),
   );
   try {
-    return await task();
+    return await task((label) => text.value = label);
   } finally {
     navigator.pop();
   }
+}
+
+/// Like [withProgress], for work that goes page by page. [verb] starts the
+/// text, for example "Saving". [task] gets a function for the finished pages.
+Future<T> withPages<T>(
+  BuildContext context,
+  String verb,
+  int total,
+  Future<T> Function(void Function(int done) progress) task,
+) {
+  String label(int done) => total == 1 ? '$verb the page…' : '$verb page ${done < total ? done + 1 : total} of $total…';
+  return withSteps(context, label(0), (say) => task((done) => say(label(done))));
 }
 
 void openUpgradeOrLogin(BuildContext context) {

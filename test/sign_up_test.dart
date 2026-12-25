@@ -10,7 +10,7 @@ import 'package:provider/provider.dart';
 import 'package:scandoc/models.dart';
 import 'package:scandoc/screens/auth_screen.dart';
 import 'package:scandoc/screens/home_screen.dart';
-import 'package:scandoc/screens/profile_tab.dart';
+import 'package:scandoc/screens/settings_tab.dart';
 import 'package:scandoc/screens/terms_screen.dart';
 import 'package:scandoc/services/api.dart';
 import 'package:scandoc/services/storage.dart';
@@ -246,11 +246,11 @@ void main() {
 
   testWidgets('the full terms can be read without an account', (tester) async {
     await pump(tester);
-    await tester.tap(find.text('Profile'));
+    await tester.tap(find.text('Settings'));
     await tester.pumpAndSettle();
     final link = find.text('Terms and Privacy Policy');
     Finder scrollable(Type screen) => find.descendant(of: find.byType(screen), matching: find.byType(Scrollable)).first;
-    await tester.scrollUntilVisible(link, 200, scrollable: scrollable(ProfileTab));
+    await tester.scrollUntilVisible(link, 200, scrollable: scrollable(SettingsTab));
     await tester.ensureVisible(link);
     await tester.pumpAndSettle();
     await tester.tap(link);

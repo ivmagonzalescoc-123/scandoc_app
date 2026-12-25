@@ -117,7 +117,7 @@ class _UpgradeScreenState extends State<UpgradeScreen> {
                       user!.isPermanent
                           ? 'You’re on permanent Premium.'
                           : 'You’re on Premium (${periodLabel(user.period)}) until '
-                              '${MaterialLocalizations.of(context).formatMediumDate(user.expiresAt!)}.',
+                              '${MaterialLocalizations.of(context).formatShortDate(user.expiresAt!)}.',
                     ),
                   ],
                 ),

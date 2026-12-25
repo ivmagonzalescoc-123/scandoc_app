@@ -39,16 +39,21 @@ List<PageTextLine>? readPageText(String rootPath, ScanPage page) {
   }
 }
 
+/// Told how many pages are finished, of how many.
+typedef OnPages = void Function(int done, int total);
+
 /// Recognizes the text of pages that have not been read yet (Latin script, on
 /// the device, works offline). Failures are skipped: the PDF is still exported,
-/// that page just isn't searchable.
-Future<void> recognizeText(ScanDocument doc, String rootPath) async {
+/// that page just isn't searchable. A book takes minutes the first time, so
+/// [onPages] can show how far it is.
+Future<void> recognizeText(ScanDocument doc, String rootPath, {OnPages? onPages}) async {
   final pending = [for (final p in doc.pages) if (readPageText(rootPath, p) == null) p];
   if (pending.isEmpty) return;
 
   final recognizer = TextRecognizer();
   try {
-    for (final page in pending) {
+    for (final (i, page) in pending.indexed) {
+      onPages?.call(i, pending.length);
       try {
         final result = await recognizer.processImage(InputImage.fromFilePath('$rootPath/${page.file}'));
         final lines = [
@@ -60,6 +65,7 @@ Future<void> recognizeText(ScanDocument doc, String rootPath) async {
         await File('$rootPath/${textFileFor(page.file)}').writeAsString(jsonEncode(lines), flush: true);
       } catch (_) {}
     }
+    onPages?.call(pending.length, pending.length);
   } finally {
     try {
       await recognizer.close();

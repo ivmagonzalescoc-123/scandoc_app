@@ -26,28 +26,58 @@ enum ExportFormat {
   String fileName(ScanDocument doc) => safeFileName(doc.name, extension);
 }
 
-/// Recognizes text on new pages and builds a searchable PDF.
-Future<Uint8List> createPdf(ScanDocument doc, Storage storage, {required bool watermark}) async {
-  await recognizeText(doc, storage.root.path);
+const _channel = MethodChannel('scandoc/files');
+
+/// An empty folder for what is exported next. The last export is not needed
+/// anymore: it was copied to where the user wanted it.
+Future<Directory> _exportFolder() async {
+  final dir = Directory('${(await getTemporaryDirectory()).path}/exports');
+  if (await dir.exists()) await dir.delete(recursive: true);
+  return dir.create(recursive: true);
+}
+
+Future<File> _exportFile(String name) async => File('${(await _exportFolder()).path}/$name');
+
+Future<void> _discard(File file) async {
+  try {
+    await file.delete();
+  } on FileSystemException {
+    // It goes with the next export.
+  }
+}
+
+/// Recognizes text on new pages and makes a searchable PDF, to give to
+/// [shareFile] or [saveFile].
+Future<File> createPdf(ScanDocument doc, Storage storage, {required bool watermark, OnPages? onPages}) async {
+  await recognizeText(doc, storage.root.path, onPages: onPages);
   final font = await rootBundle.load('assets/fonts/Roboto-Regular.ttf');
-  return buildPdf(doc, storage.root.path, watermark: watermark, textFont: font);
+  final file = await _exportFile(ExportFormat.pdf.fileName(doc));
+  await writePdf(doc, storage.root.path, file.path, watermark: watermark, textFont: font);
+  return file;
 }
 
 /// Null when there is no text to put in a Word file.
-Future<Uint8List?> createOffice(ScanDocument doc, Storage storage, ExportFormat format) async {
-  if (format == ExportFormat.powerPoint) return buildPowerPoint(doc, storage.root.path);
-  return (await documentText(doc, storage)).isEmpty ? null : buildWord(doc, storage.root.path);
+Future<File?> createOffice(ScanDocument doc, Storage storage, ExportFormat format, {OnPages? onPages}) async {
+  final word = format == ExportFormat.word;
+  if (word && (await documentText(doc, storage, onPages: onPages)).isEmpty) return null;
+  final file = await _exportFile(format.fileName(doc));
+  await (word ? writeWord : writePowerPoint)(doc, storage.root.path, file.path);
+  return file;
 }
 
-/// Opens the system share sheet.
-Future<void> shareFile(ScanDocument doc, Uint8List bytes, ExportFormat format) =>
-    shareBytes(format.fileName(doc), bytes, format.mimeType, title: doc.name);
+/// Opens the system share sheet, which makes its own copy of [file]. Deletes
+/// [file] afterwards.
+Future<void> shareFile(ScanDocument doc, File file, ExportFormat format) async {
+  try {
+    await SharePlus.instance.share(ShareParams(files: [XFile(file.path, mimeType: format.mimeType)], title: doc.name));
+  } finally {
+    await _discard(file);
+  }
+}
 
-/// Like [shareFile], for a file that isn't a document.
+/// Shares a small file that isn't a document.
 Future<void> shareBytes(String fileName, Uint8List bytes, String mimeType, {required String title}) async {
-  final dir = Directory('${(await getTemporaryDirectory()).path}/exports');
-  await dir.create(recursive: true);
-  final file = File('${dir.path}/$fileName');
+  final file = await _exportFile(fileName);
   await file.writeAsBytes(bytes, flush: true);
   await SharePlus.instance.share(ShareParams(files: [XFile(file.path, mimeType: mimeType)], title: title));
 }
@@ -70,8 +100,7 @@ String _baseName(ScanDocument doc) => safeFileName(doc.name).replaceAll(RegExp(r
 
 /// Shares every page as a JPEG picture.
 Future<void> shareImages(ScanDocument doc, Storage storage) async {
-  final dir = Directory('${(await getTemporaryDirectory()).path}/exports');
-  await dir.create(recursive: true);
+  final dir = await _exportFolder();
   final base = _baseName(doc);
   final files = <XFile>[];
   for (final (i, page) in doc.pages.indexed) {
@@ -86,19 +115,33 @@ Future<void> shareImages(ScanDocument doc, Storage storage) async {
 Future<Uint8List> _jpeg(String path, int rotation) => Isolate.run(() => pageAsJpeg(path, rotation));
 
 /// All text recognized in the document, page by page.
-Future<String> documentText(ScanDocument doc, Storage storage) async {
-  await recognizeText(doc, storage.root.path);
+Future<String> documentText(ScanDocument doc, Storage storage, {OnPages? onPages}) async {
+  await recognizeText(doc, storage.root.path, onPages: onPages);
   return [
     for (final page in doc.pages) (readPageText(storage.root.path, page) ?? const []).map((l) => l.text).join('\n'),
   ].where((t) => t.isNotEmpty).join('\n\n');
 }
 
-/// Lets the user choose where to save it
-/// (folder picker on Android, Files app on iOS).
-/// Returns false if the user cancelled.
-Future<bool> saveFile(ScanDocument doc, Uint8List bytes, ExportFormat format) =>
-    saveBytes(format.fileName(doc), bytes, format.mimeType, title: 'Save ${format.label}');
+/// Lets the user choose where to save it (folder picker on Android, Files app on
+/// iOS). Returns false if the user cancelled. Deletes [file] afterwards.
+///
+/// The file picker needs the whole file in memory, twice, and a long PDF is too
+/// large for that. So on Android our own code copies it from file to file.
+Future<bool> saveFile(ScanDocument doc, File file, ExportFormat format) async {
+  final name = format.fileName(doc);
+  try {
+    if (!Platform.isAndroid) {
+      return await saveBytes(name, await file.readAsBytes(), format.mimeType, title: 'Save ${format.label}');
+    }
+    final request = {'path': file.path, 'name': name, 'type': format.mimeType};
+    return await _channel.invokeMethod<bool>('save', request) ?? false;
+  } on PlatformException catch (e) {
+    throw FileSystemException(e.message ?? 'The file could not be saved');
+  } finally {
+    await _discard(file);
+  }
+}
 
-/// Like [saveFile], for a file that isn't a document.
+/// Like [saveFile], for a small file that isn't a document.
 Future<bool> saveBytes(String fileName, Uint8List bytes, String mimeType, {required String title}) async =>
     await FilePicker.saveFile(fileName: fileName, bytes: bytes, mimeType: mimeType, dialogTitle: title) != null;

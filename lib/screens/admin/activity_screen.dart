@@ -13,12 +13,6 @@ import 'user_screen.dart';
 /// Red-orange that stays readable on light and dark glass, for unusual things.
 Color _alertColor(BuildContext context) => Theme.of(context).colorScheme.error;
 
-String formatWhen(BuildContext context, DateTime time) {
-  final loc = MaterialLocalizations.of(context);
-  final clock = loc.formatTimeOfDay(TimeOfDay.fromDateTime(time));
-  return DateUtils.isSameDay(time, DateTime.now()) ? 'Today, $clock' : '${loc.formatShortMonthDay(time)}, $clock';
-}
-
 Future<void> _open(BuildContext context, Widget screen) =>
     Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => screen));
 
@@ -223,6 +217,7 @@ const _icons = {
   'registered': Icons.person_add_alt_1_outlined,
   'login': Icons.login,
   'login_failed': Icons.key_off_outlined,
+  'password_changed': Icons.lock_reset,
   'blocked': Icons.block,
   'password_guessing': Icons.password,
   'many_accounts': Icons.groups_outlined,

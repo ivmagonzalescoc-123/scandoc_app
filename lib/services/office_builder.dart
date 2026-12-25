@@ -1,9 +1,9 @@
 import 'dart:convert';
+import 'dart:io';
 import 'dart:isolate';
 import 'dart:math';
-import 'dart:typed_data';
 
-import 'package:archive/archive.dart';
+import 'package:archive/archive_io.dart';
 
 import '../models.dart';
 import 'image_ops.dart';
@@ -13,13 +13,30 @@ import 'page_text.dart';
 // Word and PowerPoint files are zip files with XML inside. Only the parts these
 // programs need to open them are written.
 
-/// Builds a Word file (.docx) with the recognized text, to edit it. The layout,
+/// Writes a Word file (.docx) with the recognized text, to edit it. The layout,
 /// drawings and signatures are not kept. Pages without text become pictures.
-Future<Uint8List> buildWord(ScanDocument doc, String rootPath) => Isolate.run(() => buildWordSync(doc, rootPath));
+Future<void> writeWord(ScanDocument doc, String rootPath, String path) =>
+    Isolate.run(() => _write(path, (files) => _addWord(files, doc, rootPath)));
 
-/// Builds a PowerPoint file (.pptx) with each page as a picture on its own slide.
-Future<Uint8List> buildPowerPoint(ScanDocument doc, String rootPath) =>
-    Isolate.run(() => buildPowerPointSync(doc, rootPath));
+/// Writes a PowerPoint file (.pptx) with each page as a picture on its own slide.
+Future<void> writePowerPoint(ScanDocument doc, String rootPath, String path) =>
+    Isolate.run(() => _write(path, (files) => _addPowerPoint(files, doc, rootPath)));
+
+/// Every part goes to the disk as soon as it is added, so a long document
+/// doesn't fill the memory. Leaves no file if it fails.
+void _write(String path, void Function(ZipEncoder files) add) {
+  final output = OutputFileStream(path);
+  var done = false;
+  try {
+    final files = ZipEncoder()..startEncode(output);
+    add(files);
+    files.endEncode();
+    done = true;
+  } finally {
+    output.closeSync();
+    if (!done) File(path).deleteSync();
+  }
+}
 
 typedef TextParagraph = ({String text, double height});
 
@@ -81,7 +98,7 @@ const _relationships = 'http://schemas.openxmlformats.org/officeDocument/2006/re
 const _drawing = 'http://schemas.openxmlformats.org/drawingml/2006';
 const _xml = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n';
 
-Uint8List buildWordSync(ScanDocument doc, String rootPath) {
+void _addWord(ZipEncoder files, ScanDocument doc, String rootPath) {
   final first = layoutPage(doc.pages.first, doc.pageSize, doc.orientation);
   // Very small paper, and "Fit to scan", have no room for text.
   final paper = switch (doc.pageSize) {
@@ -102,7 +119,6 @@ Uint8List buildWordSync(ScanDocument doc, String rootPath) {
   ];
   final body = _usualSize([for (final page in pages) ...page]);
 
-  final files = Archive();
   final content = StringBuffer();
   final images = <int>[];
   for (final (i, page) in doc.pages.indexed) {
@@ -158,17 +174,15 @@ Uint8List buildWordSync(ScanDocument doc, String rootPath) {
     ('styles', 'styles', 'styles.xml'),
     for (final n in images) ('page$n', 'image', 'media/page$n.jpg'),
   ]);
-  return ZipEncoder().encodeBytes(files);
 }
 
-Uint8List buildPowerPointSync(ScanDocument doc, String rootPath) {
+void _addPowerPoint(ZipEncoder files, ScanDocument doc, String rootPath) {
   // All slides have the same size, so it follows the paper of the first page.
   final paper = layoutPage(doc.pages.first, doc.pageSize, doc.orientation);
   final scale = 720 / max(paper.pageWidth, paper.pageHeight);
   // PowerPoint refuses slides smaller than an inch, such as for a long receipt.
   final width = max(paper.pageWidth * scale, 72.0), height = max(paper.pageHeight * scale, 72.0);
 
-  final files = Archive();
   const type = 'application/vnd.openxmlformats-officedocument';
   const namespaces = 'xmlns:a="$_drawing/main" xmlns:r="$_relationships" '
       'xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"';
@@ -235,7 +249,6 @@ Uint8List buildPowerPointSync(ScanDocument doc, String rootPath) {
     ]);
     _addJpeg(files, 'ppt/media/page$n.jpg', page, rootPath);
   }
-  return ZipEncoder().encodeBytes(files);
 }
 
 double _pointsPerPixel(ScanPage page, ScanDocument doc) {
@@ -269,15 +282,15 @@ String _box(double x, double y, double width, double height) =>
 String _escape(String text) =>
     const HtmlEscape(HtmlEscapeMode.element).convert(text.replaceAll(RegExp(r'[\x00-\x1F\uFFFE\uFFFF]'), ' '));
 
-void _addText(Archive files, String name, String xml) => files.addFile(ArchiveFile.string(name, '$_xml$xml'));
+void _addText(ZipEncoder files, String name, String xml) => files.add(ArchiveFile.string(name, '$_xml$xml'));
 
-void _addJpeg(Archive files, String name, ScanPage page, String rootPath) {
+void _addJpeg(ZipEncoder files, String name, ScanPage page, String rootPath) {
   final jpeg = pageAsJpeg('$rootPath/${page.file}', page.rotation);
-  files.addFile(ArchiveFile.noCompress(name, jpeg.length, jpeg));
+  files.add(ArchiveFile.noCompress(name, jpeg.length, jpeg));
 }
 
 /// The list of what is in the file, and which part to open first.
-void _addPackage(Archive files, String main, Map<String, String> types) {
+void _addPackage(ZipEncoder files, String main, Map<String, String> types) {
   _addText(
     files,
     '[Content_Types].xml',
@@ -290,7 +303,7 @@ void _addPackage(Archive files, String main, Map<String, String> types) {
   _addLinks(files, '_rels/.rels', [('main', 'officeDocument', main)]);
 }
 
-void _addLinks(Archive files, String name, List<(String id, String type, String target)> links) => _addText(
+void _addLinks(ZipEncoder files, String name, List<(String id, String type, String target)> links) => _addText(
       files,
       name,
       '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'

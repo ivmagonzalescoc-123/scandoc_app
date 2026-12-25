@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
@@ -7,6 +9,7 @@ import '../screens/markup_screen.dart';
 import '../screens/page_editor_screen.dart';
 import '../services/ads.dart';
 import '../services/exporter.dart';
+import '../services/page_text.dart';
 import '../state/documents_store.dart';
 import '../state/membership_store.dart';
 import 'common.dart';
@@ -29,23 +32,30 @@ Future<void> exportPdf(BuildContext context, ScanDocument doc, {required bool sh
   final watermark = hasWatermark(membership, doc);
   if (!watermark && !doc.watermarkRemoved) membership.notePremiumUse();
   try {
-    final bytes = await withProgress(context, 'Building PDF…', () => createPdf(doc, storage, watermark: watermark));
-    if (context.mounted) await _deliver(context, doc, bytes, ExportFormat.pdf, share: share);
+    final file = await withSteps(context, 'Building PDF…', (say) {
+      return createPdf(doc, storage, watermark: watermark, onPages: _reading(say, then: 'Building PDF…'));
+    });
+    if (context.mounted) await _deliver(context, doc, file, ExportFormat.pdf, share: share);
   } catch (e) {
     if (context.mounted) showMessage(context, 'Could not export PDF', '$e');
   }
 }
 
+/// Tells which page is being read. That is the slow part, and only needed once.
+OnPages _reading(void Function(String label) say, {required String then}) => (done, total) {
+      say(done < total && total > 1 ? 'Reading the text of page ${done + 1} of $total…' : then);
+    };
+
 Future<void> _deliver(
   BuildContext context,
   ScanDocument doc,
-  Uint8List bytes,
+  File file,
   ExportFormat format, {
   required bool share,
 }) async {
   if (share) {
-    await shareFile(doc, bytes, format);
-  } else if (await saveFile(doc, bytes, format) && context.mounted) {
+    await shareFile(doc, file, format);
+  } else if (await withProgress(context, 'Saving…', () => saveFile(doc, file, format)) && context.mounted) {
     _snack(context, 'Saved ${format.fileName(doc)}');
   }
 }
@@ -77,12 +87,17 @@ Future<void> _chooseOffice(BuildContext context, ScanDocument doc) async {
   final (format, share) = choice;
   final storage = context.read<DocumentsStore>().storage;
   try {
-    final bytes = await withProgress(context, 'Building the ${format.label} file…', () => createOffice(doc, storage, format));
+    final label = 'Building the ${format.label} file…';
+    final file = await withSteps(
+      context,
+      label,
+      (say) => createOffice(doc, storage, format, onPages: _reading(say, then: label)),
+    );
     if (!context.mounted) return;
-    if (bytes == null) {
+    if (file == null) {
       return showMessage(context, 'No text found', 'ScanDoc could not read any text on these pages. Try PowerPoint or PDF, which keep them as pictures.');
     }
-    await _deliver(context, doc, bytes, format, share: share);
+    await _deliver(context, doc, file, format, share: share);
   } catch (e) {
     if (context.mounted) showMessage(context, 'Could not export to ${format.label}', '$e');
   }
@@ -121,7 +136,11 @@ Future<void> sharePictures(BuildContext context, ScanDocument doc) async {
 Future<void> showDocumentText(BuildContext context, ScanDocument doc) async {
   final storage = context.read<DocumentsStore>().storage;
   try {
-    final text = await withProgress(context, 'Reading text…', () => documentText(doc, storage));
+    final text = await withSteps(
+      context,
+      'Reading text…',
+      (say) => documentText(doc, storage, onPages: _reading(say, then: 'Reading text…')),
+    );
     if (!context.mounted) return;
     if (text.isEmpty) return showMessage(context, 'No text found', 'ScanDoc could not read any text on these pages.');
     final copy = await showDialog<bool>(

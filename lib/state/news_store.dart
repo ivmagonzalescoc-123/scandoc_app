@@ -16,7 +16,11 @@ class NewsStore extends ChangeNotifier {
   NewsStore(this._membership, this._prefs, {this.pictureFolder}) {
     try {
       final cached = _prefs.getString(_newsKey);
-      if (cached != null) _news = News.fromJson(jsonDecode(cached) as Map<String, dynamic>);
+      if (cached != null) {
+        final json = jsonDecode(cached) as Map<String, dynamic>;
+        _newsFor = json[_forKey] as int?;
+        _news = News.fromJson(json);
+      }
     } catch (_) {
       // From another version of the app: wait for a new answer.
     }
@@ -27,6 +31,13 @@ class NewsStore extends ChangeNotifier {
   static const _newsKey = 'scandoc.news';
   static const _closedKey = 'scandoc.closedBanners';
   static const _readKey = 'scandoc.readMemos';
+  static const _seenKey = 'scandoc.noticesSeen';
+
+  /// Goes into the kept news, with the ID of the person it was for.
+  static const _forKey = 'for_user';
+
+  /// The first time, older notices are not called new.
+  static const _newForDays = 7;
 
   /// Coming back from the scanner or another app sooner is not opening it.
   static const _awayLongEnough = Duration(minutes: 30);
@@ -38,6 +49,7 @@ class NewsStore extends ChangeNotifier {
   final Directory? pictureFolder;
   final _pictures = <int, Uint8List>{};
   News _news = const News();
+  int? _newsFor;
   late Set<String> _closed, _read;
   AppLifecycleListener? _lifecycle;
   DateTime? _hiddenAt;
@@ -71,8 +83,8 @@ class NewsStore extends ChangeNotifier {
     super.dispose();
   }
 
-  /// Memos and prices depend on who is logged in and whether they had Premium.
-  String get _who => '${_membership.user?.id} ${_membership.isPremium}';
+  /// Prices and notices depend on who is logged in and on their Premium.
+  String get _who => '${_membership.user?.id} ${_membership.isPremium} ${_membership.user?.expiresAt}';
 
   void _personChanged() {
     if (_who == _person) return;
@@ -82,10 +94,12 @@ class NewsStore extends ChangeNotifier {
 
   Future<void> refresh() async {
     final asked = ++_asked;
+    final person = _membership.user?.id;
     try {
-      final json = await _membership.fetchNews();
+      final json = {...await _membership.fetchNews(), _forKey: person};
       if (asked != _asked) return;
       _news = News.fromJson(json);
+      _newsFor = person;
       await _prefs.setString(_newsKey, jsonEncode(json));
     } catch (_) {
       return; // Offline: keep the last news.
@@ -108,6 +122,28 @@ class NewsStore extends ChangeNotifier {
     _read.addAll([for (final m in memos) '${m.id}']);
     if (_read.length == before) return;
     _prefs.setStringList(_readKey, _read.toList());
+    notifyListeners();
+  }
+
+  /// About the account of whoever is logged in, newest first. Never those of
+  /// the person who used this phone before.
+  List<Notice> get notices =>
+      _membership.user == null || _newsFor != _membership.user!.id ? const [] : _news.notices;
+
+  String get _mySeenKey => '$_seenKey.${_membership.user?.id}';
+
+  bool isNew(Notice notice) {
+    final since = _prefs.getInt(_mySeenKey) ??
+        DateTime.now().subtract(const Duration(days: _newForDays)).millisecondsSinceEpoch;
+    return notice.createdAt.millisecondsSinceEpoch > since;
+  }
+
+  int get newNotices => notices.where(isNew).length;
+
+  void markSeen() {
+    final newest = notices.firstOrNull;
+    if (newest == null || !isNew(newest)) return;
+    _prefs.setInt(_mySeenKey, newest.createdAt.millisecondsSinceEpoch);
     notifyListeners();
   }
 

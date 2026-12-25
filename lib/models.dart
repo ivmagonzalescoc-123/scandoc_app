@@ -526,10 +526,42 @@ class Memo {
       : id = j['id'] as int,
         title = j['title'] as String,
         body = j['body'] as String,
+        from = j['from'] as String?,
         createdAt = _date(j['created_at'])!;
 
   final int id;
   final String title, body;
+
+  /// 'admin' or 'moderator'. Null if the writer is not staff anymore.
+  final String? from;
+  final DateTime createdAt;
+
+  String get sender => from == null ? 'the ScanDoc team' : periodLabel(from);
+}
+
+/// Something important about someone's own account. The server writes the text,
+/// so new kinds need no new app.
+class Notice {
+  Notice.fromJson(Map<String, dynamic> j)
+      : id = j['id'] as String,
+        kind = j['kind'] as String,
+        title = j['title'] as String,
+        body = j['body'] as String,
+        date = _date(j['date']),
+        open = j['open'] as String?,
+        createdAt = _date(j['created_at'])!;
+
+  final String id;
+
+  /// 'premium' or 'security'.
+  final String kind;
+
+  /// [body] can have "{date}" in it, which stands for [date].
+  final String title, body;
+  final DateTime? date;
+
+  /// What to show when it is tapped: 'plans', 'logins' or nothing.
+  final String? open;
   final DateTime createdAt;
 }
 
@@ -565,17 +597,25 @@ class AppRelease {
 
 /// Everything staff announced.
 class News {
-  const News({this.prices = PlanPrice.defaults, this.memos = const [], this.banners = const [], this.release});
+  const News({
+    this.prices = PlanPrice.defaults,
+    this.memos = const [],
+    this.notices = const [],
+    this.banners = const [],
+    this.release,
+  });
 
   factory News.fromJson(Map<String, dynamic> j) => News(
         prices: PlanPrice.all(j['prices']),
         memos: [for (final m in j['memos'] as List) Memo.fromJson(m as Map<String, dynamic>)],
+        notices: [for (final n in j['notices'] as List? ?? const []) Notice.fromJson(n as Map<String, dynamic>)],
         banners: [for (final b in j['banners'] as List) PromoBanner.fromJson(b as Map<String, dynamic>)],
         release: j['release'] == null ? null : AppRelease.fromJson(j['release'] as Map<String, dynamic>),
       );
 
   final Map<String, PlanPrice> prices;
   final List<Memo> memos;
+  final List<Notice> notices;
   final List<PromoBanner> banners;
   final AppRelease? release;
 }
@@ -662,11 +702,17 @@ class Activity {
         device = j['device'] as String?,
         deviceName = j['device_name'] as String?,
         appVersion = j['app_version'] as String?,
+        newPhone = j['new_phone'] as bool? ?? false,
+        thisPhone = j['this_phone'] as bool? ?? false,
         createdAt = _date(j['created_at'])!;
 
   final int id;
   final String type;
   final bool unusual;
+
+  /// Only in someone's own login activity: the account was not used on this
+  /// phone before, and it is the phone that asks.
+  final bool newPhone, thisPhone;
   final int? userId;
   final String? userName, email, ip, device, deviceName, appVersion;
   final DateTime createdAt;
@@ -677,6 +723,7 @@ class Activity {
         'registered' => 'Signed up',
         'login' => 'Logged in',
         'login_failed' => 'Wrong password',
+        'password_changed' => 'Password changed',
         'blocked' => 'Blocked, but tried again',
         'password_guessing' => 'Guessing passwords',
         'many_accounts' => 'Several accounts on one phone',

@@ -5,7 +5,6 @@ import '../../models.dart';
 import '../../state/membership_store.dart';
 import '../../widgets/glass.dart';
 import '../../widgets/common.dart';
-import 'activity_screen.dart' show formatWhen;
 import 'admin_common.dart';
 import 'user_screen.dart';
 

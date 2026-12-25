@@ -8,7 +8,7 @@ import '../../services/scanner.dart';
 import '../../state/news_store.dart';
 import '../../widgets/common.dart';
 import '../../widgets/glass.dart';
-import '../memos_screen.dart';
+import '../inbox_screen.dart';
 import 'admin_common.dart';
 
 // Discounts, memos, promotion pictures and new versions: what everyone sees

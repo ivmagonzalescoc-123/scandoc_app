@@ -10,6 +10,7 @@ import 'package:image/image.dart' as img;
 import 'package:provider/provider.dart';
 import 'package:scandoc/models.dart';
 import 'package:scandoc/screens/home_screen.dart';
+import 'package:scandoc/screens/inbox_screen.dart';
 import 'package:scandoc/screens/upgrade_screen.dart';
 import 'package:scandoc/services/api.dart';
 import 'package:scandoc/services/scanner.dart';
@@ -23,13 +24,18 @@ import 'package:shared_preferences/shared_preferences.dart';
 final _now = DateTime.now().toUtc();
 final _picture = img.encodeJpg(img.Image(width: 24, height: 10));
 
-Map<String, dynamic> _user(String role) => {
-      'id': 1, 'name': 'Ana Cruz', 'email': 'ana@example.com', 'role': role, 'terms_accepted': true,
+Map<String, dynamic> _user(String role, [int id = 1]) => {
+      'id': id, 'name': 'Ana Cruz', 'email': 'ana@example.com', 'role': role, 'terms_accepted': true,
       'membership': {'plan': 'free', 'period': null, 'expires_at': null},
     };
 
 Map<String, dynamic> _memo(int id, String title, {int daysAgo = 0}) =>
-    {'id': id, 'title': title, 'body': 'Text of $title', 'created_at': _now.subtract(Duration(days: daysAgo)).toIso8601String()};
+    {'id': id, 'title': title, 'body': 'Text of $title', 'from': id == 1 ? 'moderator' : 'admin', 'created_at': _now.subtract(Duration(days: daysAgo)).toIso8601String()};
+
+Map<String, dynamic> _notice(String id, String title, {int daysAgo = 0, String? open}) => {
+      'id': id, 'kind': open == 'logins' ? 'security' : 'premium', 'title': title, 'body': 'Until {date}.',
+      'date': '2027-06-15T12:00:00Z', 'open': open, 'created_at': _now.subtract(Duration(days: daysAgo)).toIso8601String(),
+    };
 
 Map<String, dynamic> _price(int full, [int? price, int percent = 0, String? offer, String? endsAt]) =>
     {'full_cents': full, 'price_cents': price ?? full, 'percent': percent, 'offer': offer, 'ends_at': endsAt};
@@ -58,7 +64,7 @@ void main() {
   });
 
   /// Opens the app. [role] is null without an account.
-  Future<NewsStore> open(WidgetTester tester, {String? role = 'user', Widget home = const HomeScreen()}) async {
+  Future<NewsStore> open(WidgetTester tester, {String? role = 'user', int id = 1, Widget home = const HomeScreen()}) async {
     tester.view.physicalSize = const Size(1080, 2700);
     tester.view.devicePixelRatio = 3;
     addTearDown(tester.view.reset);
@@ -80,13 +86,13 @@ void main() {
               'data': [_memo(1, 'Old memo')], 'meta': {'current_page': 1, 'last_page': 1, 'total': 1},
             },
           '/admin/discounts/9' => _discount(on: false),
-          '/me' => _user(role ?? 'user'),
+          '/me' => _user(role ?? 'user', id),
           _ => <String, Object>{},
         };
         return http.Response(jsonEncode(body), 200, headers: {'content-type': 'application/json; charset=utf-8'});
       }),
     );
-    final user = role == null ? null : ApiUser.fromJson(_user(role));
+    final user = role == null ? null : ApiUser.fromJson(_user(role, id));
     final membership = MembershipStore(api, prefs, user == null ? null : 't', user, null);
     final store = NewsStore(membership, prefs);
     addTearDown(store.dispose);
@@ -113,9 +119,11 @@ void main() {
     await tester.tap(find.text('Later'));
     await tester.pumpAndSettle();
     expect(find.text('Text of Holiday'), findsOneWidget);
+    // Who wrote it is above it.
+    expect(tester.getBottomLeft(find.text('From Admin')).dy, lessThan(tester.getTopLeft(find.text('Holiday')).dy));
     await tester.tap(find.text('OK'));
     await tester.pumpAndSettle();
-    expect(find.byTooltip('Memos, 1 unread'), findsOneWidget);
+    expect(find.byTooltip('Notifications, 1 new'), findsOneWidget);
 
     // Opened again without internet.
     offline = true;
@@ -123,13 +131,62 @@ void main() {
     await tester.tap(find.text('Later'));
     await tester.pumpAndSettle();
     expect(find.text('Text of Holiday'), findsNothing);
-    await tester.tap(find.byTooltip('Memos, 1 unread'));
+    await tester.tap(find.byTooltip('Notifications, 1 new'));
     await tester.pumpAndSettle();
     expect(find.text('Text of Holiday'), findsOneWidget);
     expect(find.text('Text of Welcome'), findsOneWidget);
+    expect(find.text('From Moderator'), findsOneWidget);
     await tester.pageBack();
     await tester.pumpAndSettle();
-    expect(find.byTooltip('Memos'), findsOneWidget);
+    expect(find.byTooltip('Notifications'), findsOneWidget);
+  });
+
+  testWidgets('notifications and memos have their own tab, with a red dot while new', (tester) async {
+    news['notices'] = [_notice('a', 'You received Premium'), _notice('b', 'Voucher redeemed', daysAgo: 9)];
+    news['memos'] = [_memo(2, 'Welcome', daysAgo: 8)];
+    await open(tester);
+    // The one from nine days ago is not called new.
+    await tester.tap(find.byTooltip('Notifications, 2 new'));
+    await tester.pumpAndSettle();
+    expect(find.text('Voucher redeemed'), findsOneWidget);
+    expect(find.text('Until Jun 15, 2027.'), findsNWidgets(2));
+    // One beside the new notification, and one on the tab with a new memo.
+    expect(find.byType(NewDot), findsNWidgets(2));
+    Finder onTab(String name) => find.descendant(of: find.widgetWithText(Tab, name), matching: find.byType(NewDot));
+    expect(onTab('Notifications'), findsNothing);
+    expect(onTab('Memos'), findsOneWidget);
+    await tester.tap(find.text('Memos'));
+    await tester.pumpAndSettle();
+    expect(find.text('Text of Welcome'), findsOneWidget);
+    expect(onTab('Memos'), findsNothing);
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('Notifications'), findsOneWidget);
+
+    // Something newer, after opening the app again.
+    news['notices'] = [_notice('c', 'Login on a new phone', open: 'logins'), ...news['notices'] as List];
+    await open(tester);
+    expect(find.byTooltip('Notifications, 1 new'), findsNothing, reason: 'it has the same time as the last one seen');
+    news['notices'] = [
+      {..._notice('d', 'Login on a new phone', open: 'logins'), 'created_at': _now.add(const Duration(minutes: 1)).toIso8601String()},
+      ...news['notices'] as List,
+    ];
+    await open(tester);
+    await tester.tap(find.byTooltip('Notifications, 1 new'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Login on a new phone').first);
+    await tester.pumpAndSettle();
+    expect(find.text('Login activity'), findsOneWidget);
+  });
+
+  testWidgets('nobody sees the notifications of the person before them', (tester) async {
+    news['notices'] = [_notice('a', 'You received Premium')];
+    final store = await open(tester);
+    expect(store.notices, hasLength(1));
+    offline = true;
+    expect((await open(tester)).notices, hasLength(1), reason: 'kept for the same person');
+    expect((await open(tester, role: null)).notices, isEmpty);
+    expect((await open(tester, id: 2)).notices, isEmpty);
   });
 
   testWidgets('the same or an older version is not offered', (tester) async {
@@ -155,7 +212,7 @@ void main() {
     expect(find.bySemanticsLabel('Promotion'), findsOneWidget);
     // Memos are for people with an account.
     expect(find.text('Text of Holiday'), findsNothing);
-    expect(find.byType(MemoBell), findsNothing);
+    expect(find.byType(InboxBell), findsNothing);
     for (final request in sent) {
       expect(request.headers.keys, isNot(contains('X-Device-Id')), reason: '${request.url}');
       expect(request.headers.keys, isNot(contains('Authorization')));

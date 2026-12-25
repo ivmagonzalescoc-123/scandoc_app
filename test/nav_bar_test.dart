@@ -6,7 +6,7 @@ import 'package:scandoc/widgets/nav_bar.dart';
 void main() {
   var behind = 0;
 
-  Future<void> pump(WidgetTester tester, {Size size = const Size(360, 800), double text = 1}) async {
+  Future<void> pump(WidgetTester tester, {Size size = const Size(360, 800), double text = 1, bool four = true}) async {
     tester.view.physicalSize = size;
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
@@ -23,9 +23,10 @@ void main() {
             bottomNavigationBar: NotchedNavBar(
               index: tab,
               onSelected: (i) => setState(() => tab = i),
-              items: const [
+              items: [
                 (icon: Icons.description_outlined, selectedIcon: Icons.description, label: 'Documents'),
                 (icon: Icons.account_circle_outlined, selectedIcon: Icons.account_circle, label: 'Profile'),
+                if (four) (icon: Icons.settings_outlined, selectedIcon: Icons.settings, label: 'Settings'),
                 (icon: Icons.shield_outlined, selectedIcon: Icons.shield, label: 'Admin'),
               ],
             ),
@@ -49,7 +50,7 @@ void main() {
   });
 
   testWidgets('the page can be tapped beside the circle, but not through it', (tester) async {
-    await pump(tester);
+    await pump(tester, four: false);
     final circle = tester.getCenter(find.byIcon(Icons.description)) - const Offset(0, 16);
     await tester.tapAt(circle);
     expect(behind, 0);
@@ -59,9 +60,15 @@ void main() {
 
   testWidgets('fits a small phone with large text', (tester) async {
     await pump(tester, size: const Size(320, 560), text: 2);
-    await tester.tap(find.text('Profile'));
-    await tester.pumpAndSettle();
-    expect(find.byIcon(Icons.account_circle), findsOneWidget);
-    expect(tester.takeException(), isNull);
+    for (final (label, icon) in const [
+      ('Profile', Icons.account_circle),
+      ('Settings', Icons.settings),
+      ('Admin', Icons.shield),
+    ]) {
+      await tester.tap(find.text(label));
+      await tester.pumpAndSettle();
+      expect(find.byIcon(icon), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    }
   });
 }

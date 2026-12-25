@@ -9,7 +9,7 @@ To unlock everything for everyone while testing, run with `--dart-define=FREE_FO
 
 | | Free | Premium |
 |---|:-:|:-:|
-| Single-page and batch scanning | ✓ | ✓ |
+| Single-page and batch scanning | ✓ (50 pages per scan) | ✓ (the limit can be turned off) |
 | Automatic edge detection, perspective correction, drag-to-adjust corners while scanning | ✓ | ✓ |
 | Import photos, with the paper found automatically | ✓ | ✓ |
 | Crop, rotate and delete pages | ✓ | ✓ |
@@ -31,7 +31,11 @@ To unlock everything for everyone while testing, run with `--dart-define=FREE_FO
 - Scanning: [`cunning_document_scanner`](https://pub.dev/packages/cunning_document_scanner), which uses ML Kit on
   Android and VisionKit on iOS. On Android the app must not declare the CAMERA
   permission (see `AndroidManifest.xml`); on iOS the plugin asks for it.
-- PDFs: built on the device with [`pdf`](https://pub.dev/packages/pdf), on a background isolate.
+- PDFs: built on the device with [`pdf`](https://pub.dev/packages/pdf), on a background isolate. PDF, Word and PowerPoint files are
+  written to the disk page by page, so only one page is in memory. A PDF of 160 pages (203 MB) needed 86 MB of memory this way,
+  and 1,053 MB before.
+- Saving: on Android, `MainActivity.kt` copies the finished file to the chosen folder. `file_picker` would need the whole file
+  in memory, and can end the app with a long PDF.
 - Word and PowerPoint: `office_builder.dart` writes the files itself, offline. Word gets the recognized text in paragraphs,
   without the layout, tables, drawings or signatures; pages without text become pictures. Google Docs and Slides open both.
 - Joining PDFs: `add_pages_screen.dart` shows small previews to choose pages and where they go; only the chosen pages
@@ -44,6 +48,8 @@ To unlock everything for everyone while testing, run with `--dart-define=FREE_FO
 - Smoothness: animations follow the screen's own refresh rate. On Android, `MainActivity.kt` asks for the fastest one up to
   120 Hz, because many phones keep apps at 60 Hz otherwise. A phone in battery saver can still stay at 60.
 - A batch scan returns at most 50 pages (`maxBatchPages` in `scanner.dart`). This is an app setting, not a scanner limit.
+  Premium can turn it off under Settings, after a warning that takes 10 seconds. It is on again after logging out and while there is
+  no Premium. A document can have any number of pages.
 
 ## Page editing
 
@@ -71,8 +77,8 @@ from the page images. The user is told when this happens.
 
 No account is needed to scan and save. The network is only used to sign up / log in, upgrade or cancel, change the
 name, photo or password, watch an ad, and quietly re-check the account when the app opens or comes back to the foreground (skipped offline).
-When it opens, the app also asks the server for news (see below), with or without an account. That request doesn't
-describe the phone, and its last answer is kept for when the phone is offline.
+When it opens, the app also asks the server for news (see below), with or without an account. That request only
+describes the phone of people who are logged in and agreed to the terms, and its last answer is kept for when the phone is offline.
 The account and its Premium end date are cached (token in the secure keychain/keystore), so Premium works offline
 until the paid period ends.
 
@@ -86,7 +92,23 @@ the phone (`services/device.dart`) are only sent for people who agreed.
 **Forgot password?** on the login screen sends a code to the email, and the code sets a new password
 (`forgot_password_screen.dart`). It needs the same setup; without it, staff can reset the password under Admin.
 
+**Login activity** under Settings shows people their own logins and wrong passwords, with the phone, time and address. It asks
+about a login on a new phone, and warns when someone guesses the password. The API decides both.
+
 Profile photos are cut to a 256 pixel JPEG (about 20 KB) on the phone before they are uploaded.
+
+## The bell
+
+The bell on the home page opens the inbox (`inbox_screen.dart`), with two tabs:
+
+- **Notifications** are about the person's own account, and only the important ones: Premium that was given, redeemed, bought,
+  cancelled, about to end or ended, a login on a new phone, password guessing, and a changed password. The API makes them
+  (`app/Support/Notices.php`), so a new kind doesn't need a new app.
+- **Memos** come from staff, in a colored card with "From Admin" or "From Moderator" above the text.
+
+A red dot on the bell, on the tab and beside each item shows what is new. It goes away once the tab was opened. What was seen
+is kept on the phone, so a second phone shows it as new again. All of it is loaded when the app opens. These are not push
+notifications: a closed app shows nothing.
 
 ## Admins and moderators
 
@@ -112,8 +134,8 @@ Under Admin > Announce, admins and moderators can:
 
 - **Discounts:** lower the monthly or yearly price by a percentage, for chosen days or until turned off, for everyone or only
   for first-time subscribers. The largest one counts. A person's own price is on their page under Admin > Users.
-- **Memos:** a message everyone with an account sees once when they open the app, and can read again behind the bell. It is
-  not a push notification: a closed app shows nothing.
+- **Memos:** a message everyone with an account sees once when they open the app, and can read again behind the bell. It says
+  if an admin or a moderator wrote it, but not their name.
 - **Banners:** promotion pictures on the home page, until someone closes them on their phone. They can open a link.
 - **App updates:** a version and the link to its APK. Older versions ask to update every time the app is opened (again after
   30 minutes in the background), with a "Later" button.
@@ -173,8 +195,8 @@ lib/
   state/
     documents_store.dart       Scan, append, cut, remove, rotate, reorder (saved to disk)
     membership_store.dart      Account session, offline cache, premium gating
-    news_store.dart            Prices, memos, promotion pictures and new versions
-  screens/                     Documents, document editor, profile, password, login, upgrade
+    news_store.dart            Prices, notifications, memos, promotion pictures and new versions
+  screens/                     Documents, document editor, inbox, profile, settings, password, login, upgrade
   screens/admin/               Users, subscriptions, vouchers, activity, announcements and revenue, for staff
   widgets/                     Glass surfaces and tab bar, document actions, paper preview
 ```

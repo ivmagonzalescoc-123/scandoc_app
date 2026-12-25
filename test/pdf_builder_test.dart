@@ -33,11 +33,20 @@ void main() {
         ],
       );
 
+  /// Writes the PDF, and checks that no other file is left.
+  Future<Uint8List> build(ScanDocument doc, {required bool watermark, ByteData? textFont, bool isolate = false}) async {
+    final folder = await root.createTemp('out');
+    final path = '${folder.path}/test.pdf';
+    await (isolate ? writePdf : writePdfHere)(doc, root.path, path, watermark: watermark, textFont: textFont);
+    expect([for (final f in folder.listSync()) f.uri.pathSegments.last], ['test.pdf']);
+    return File(path).readAsBytes();
+  }
+
   List<String> mediaBoxes(List<int> bytes) =>
       RegExp(r'/MediaBox\s*\[([^\]]+)\]').allMatches(latin1.decode(bytes)).map((m) => m[1]!.trim()).toList();
 
   test('builds one page per scan with paper orientation following rotation', () async {
-    final bytes = await buildPdfSync(doc([0, 90, 180, 270], PageSizeKey.a4), root.path, watermark: true);
+    final bytes = await build(doc([0, 90, 180, 270], PageSizeKey.a4), watermark: true);
     expect(latin1.decode(bytes.sublist(0, 5)), '%PDF-');
     final boxes = mediaBoxes(bytes);
     expect(boxes, hasLength(4));
@@ -60,19 +69,66 @@ void main() {
     final font = ByteData.sublistView(await File('assets/fonts/Roboto-Regular.ttf').readAsBytes());
 
     final d = doc([0, 90, 180, 270], PageSizeKey.a4);
-    final searchable = await buildPdf(d, root.path, watermark: false, textFont: font);
+    final searchable = await build(d, watermark: false, textFont: font, isolate: true);
     expect(latin1.decode(searchable), contains('/ToUnicode'));
     final out = Platform.environment['SCANDOC_PDF_OUT'];
     if (out != null) await File(out).writeAsBytes(searchable);
 
-    final plain = latin1.decode(await buildPdfSync(d, root.path, watermark: false));
+    final plain = latin1.decode(await build(d, watermark: false));
     expect(plain.contains('/ToUnicode'), isFalse);
   });
 
   test('watermark adds a font; premium export has none', () async {
-    final free = latin1.decode(await buildPdfSync(doc([0], PageSizeKey.auto), root.path, watermark: true));
-    final premium = latin1.decode(await buildPdfSync(doc([0], PageSizeKey.auto), root.path, watermark: false));
+    final free = latin1.decode(await build(doc([0], PageSizeKey.auto), watermark: true));
+    final premium = latin1.decode(await build(doc([0], PageSizeKey.auto), watermark: false));
     expect(free.contains('/Font'), isTrue);
     expect(premium.contains('/Font'), isFalse);
+  });
+
+  test('scans go in as they are, and other pictures on white', () async {
+    final color = img.encodeJpg(img.fill(img.Image(width: 60, height: 80), color: img.ColorRgb8(200, 30, 30)));
+    // With one color channel, which the image package can't write.
+    final gray = base64Decode('/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDABsSFBcUERsXFhceHBsgKEIrKCUlKFE6PTBCYFVlZF9VXVtqeJmBanGQc1tdhbWGk'
+        'J6jq62rZ4C8ybqmx5moq6T/wAALCAAIAAgBAREA/8QAFAABAAAAAAAAAAAAAAAAAAAABP/EABQQAQAAAAAAAAAAAAAAAAAAAAD/2gAIAQEAAD8AI//Z');
+    // Red, half see-through on the right.
+    final clear = img.Image(width: 2, height: 1, numChannels: 4)
+      ..setPixelRgba(0, 0, 255, 0, 0, 255)
+      ..setPixelRgba(1, 0, 255, 0, 0, 51);
+    final files = {'color.jpg': color, 'gray.jpg': gray, 'clear.png': img.encodePng(clear)};
+    for (final MapEntry(:key, :value) in files.entries) {
+      await File('${root.path}/pages/$key').writeAsBytes(value);
+    }
+    final mixed = doc([0], PageSizeKey.a4).withPages([
+      for (final name in files.keys) ScanPage(id: name, file: 'pages/$name', width: 60, height: 80),
+    ]);
+    final bytes = await build(mixed, watermark: true);
+    final out = Platform.environment['SCANDOC_PDF_OUT'];
+    if (out != null) await File('$out.mixed.pdf').writeAsBytes(bytes);
+    final text = latin1.decode(bytes);
+
+    /// What is stored for the picture with this in its description.
+    List<int> stream(String description) {
+      final at = text.indexOf('stream\n', text.indexOf(description)) + 7;
+      return bytes.sublist(at, text.indexOf('\nendstream', at));
+    }
+
+    expect(stream('/Filter/DCTDecode/ColorSpace/DeviceRGB'), color);
+    expect(stream('/Filter/DCTDecode/ColorSpace/DeviceGray'), gray);
+    expect(zlib.decode(stream('/Filter/FlateDecode/ColorSpace/DeviceRGB')), [255, 0, 0, 255, 204, 204]);
+
+    // Readers find everything through this number, so it counts every byte.
+    final table = int.parse(RegExp(r'startxref\n(\d+)\n%%EOF').firstMatch(text)![1]!);
+    expect(text.substring(table), matches(RegExp(r'^\d+ 0 obj\n<<[^\n]*/Type/XRef')));
+  });
+
+  test('a page that can’t be read leaves no half PDF behind', () async {
+    await File('${root.path}/pages/broken.png').writeAsString('not a picture');
+    final folder = await root.createTemp('out');
+    final broken = doc([0], PageSizeKey.a4).withPages([
+      ScanPage(id: 'a', file: 'pages/a.png', width: 20, height: 10),
+      ScanPage(id: 'b', file: 'pages/broken.png', width: 20, height: 10),
+    ]);
+    await expectLater(writePdf(broken, root.path, '${folder.path}/x.pdf', watermark: false), throwsA(anything));
+    expect(folder.listSync(), isEmpty);
   });
 }

@@ -38,6 +38,7 @@ class MembershipStore extends ChangeNotifier {
   static const _avatarKey = 'scandoc.avatar';
   static const _avatarVersionKey = 'scandoc.avatarVersion';
   static const _premiumUsesKey = 'scandoc.premiumUses';
+  static const _noPageLimitKey = 'scandoc.noPageLimit';
   static const _secure = FlutterSecureStorage();
 
   final Api _api;
@@ -71,6 +72,15 @@ class MembershipStore extends ChangeNotifier {
 
   /// Has every Premium feature.
   bool get hasFullAccess => freeForAll || isPremium || isStaff;
+
+  /// Whether one scan stops at a number of pages. Only Premium can turn this
+  /// off, so it is on again when Premium ends.
+  bool get limitsPages => !hasFullAccess || !(_prefs.getBool(_noPageLimitKey) ?? false);
+
+  Future<void> setLimitsPages(bool on) async {
+    await (on ? _prefs.remove(_noPageLimitKey) : _prefs.setBool(_noPageLimitKey, true));
+    notifyListeners();
+  }
 
   /// Counts the use of a Premium tool. The server compares it with who has
   /// Premium, to find changed copies of the app.
@@ -139,6 +149,8 @@ class MembershipStore extends ChangeNotifier {
     _api.premiumUses = 0;
     notifyListeners();
     await _prefs.remove(_premiumUsesKey);
+    // The next person on this phone has not read the warning.
+    await _prefs.remove(_noPageLimitKey);
     await _secure.delete(key: _tokenKey);
     await _secure.delete(key: _accountKey);
     await _prefs.remove(_avatarKey);

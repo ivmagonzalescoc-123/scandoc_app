@@ -10,10 +10,13 @@ import 'package:printing/printing.dart';
 
 enum ScanMode { single, batch }
 
-/// Most pages one batch scan may return. This is our choice, not a scanner
-/// limit: every scanned image is copied and later put in a PDF in memory.
-/// More pages can still be appended to a document afterwards.
+/// Most pages one batch scan may return, unless this was turned off in Settings.
+/// It is our choice, not a scanner limit: a long scan is heavy for some phones,
+/// and is lost if the app closes. More pages can be added to a document later.
 const maxBatchPages = 50;
+
+/// The scanner always wants a number.
+const _noLimit = 1000;
 
 /// Thrown when the user has refused camera access.
 class CameraDeniedException implements Exception {}
@@ -27,10 +30,13 @@ class CameraDeniedException implements Exception {}
 /// That suits paper, but spoils photos and colored cards.
 ///
 /// Returns scanned image paths, or an empty list if the user cancelled.
-Future<List<String>> scanDocuments(ScanMode mode, {bool enhance = true}) async {
+Future<List<String>> scanDocuments(ScanMode mode, {bool enhance = true, bool limited = true}) async {
   try {
     final result = await CunningDocumentScanner.scanDocuments(
-      noOfPages: mode == ScanMode.single ? 1 : maxBatchPages,
+      noOfPages: switch (mode) {
+        ScanMode.single => 1,
+        ScanMode.batch => limited ? maxBatchPages : _noLimit,
+      },
       androidScannerMode: enhance ? AndroidScannerMode.full : AndroidScannerMode.base,
     );
     final images = result?.images ?? const <String>[];

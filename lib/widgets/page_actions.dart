@@ -127,7 +127,12 @@ Future<void> _addScans(BuildContext context, ScanDocument doc) async {
   final images = await runScanner(context, ScanMode.batch);
   if (images.isEmpty || !context.mounted) return;
   try {
-    await withProgress(context, 'Adding the pages…', () => store.appendScans(doc.id, images));
+    await withPages(
+      context,
+      'Adding',
+      images.length,
+      (progress) => store.appendScans(doc.id, images, onProgress: progress),
+    );
     await cleanScannerCache();
     if (context.mounted) _added(context, images.length);
   } catch (e) {

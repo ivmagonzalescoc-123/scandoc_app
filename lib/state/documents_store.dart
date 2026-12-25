@@ -152,13 +152,24 @@ class DocumentsStore extends ChangeNotifier {
     return doc;
   }
 
+  Future<List<ScanPage>> _store(List<String> imagePaths, void Function(int done)? onProgress) async {
+    final pages = <ScanPage>[];
+    for (final path in imagePaths) {
+      pages.add(await storage.storePageImage(path));
+      onProgress?.call(pages.length);
+    }
+    return pages;
+  }
+
   /// [kind] starts the name, for example "Receipt". [filter] goes on every page.
+  /// [onProgress] gets the number of stored pages.
   Future<ScanDocument> createFromScan(
     List<String> imagePaths, {
     String? kind,
     PageFilter filter = PageFilter.original,
+    void Function(int done)? onProgress,
   }) async {
-    final doc = await _create([for (final path in imagePaths) await storage.storePageImage(path)], kind: kind);
+    final doc = await _create(await _store(imagePaths, onProgress), kind: kind);
     if (filter != PageFilter.original) {
       await editPages(doc.id, [for (final p in doc.pages) p.id], (p) => p.edits.withFilter(filter));
     }
@@ -174,9 +185,10 @@ class DocumentsStore extends ChangeNotifier {
 
   /// Cuts photos of an open book at the fold. Both pages keep the whole photo
   /// as their original, so the cut can be moved with the crop tool.
-  Future<ScanDocument> createFromBook(List<String> imagePaths) async {
+  Future<ScanDocument> createFromBook(List<String> imagePaths, {void Function(int done)? onProgress}) async {
     final pages = <ScanPage>[];
-    for (final path in imagePaths) {
+    for (final (i, path) in imagePaths.indexed) {
+      onProgress?.call(i);
       final photo = await storage.storePageImage(path);
       final source = storage.resolve(photo.file).path;
       final fold = await _fold(source);
@@ -200,8 +212,8 @@ class DocumentsStore extends ChangeNotifier {
     return _create(pages, kind: 'Book');
   }
 
-  Future<void> appendScans(String docId, List<String> imagePaths) async {
-    final pages = [for (final path in imagePaths) await storage.storePageImage(path)];
+  Future<void> appendScans(String docId, List<String> imagePaths, {void Function(int done)? onProgress}) async {
+    final pages = await _store(imagePaths, onProgress);
     await _update(docId, (d) => d.copyWith(pages: [...d.pages, ...pages]));
   }
 

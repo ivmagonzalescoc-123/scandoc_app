@@ -202,6 +202,12 @@ class Api {
   Future<ApiUser> updateName(String token, FullName name) async =>
       _user(await _request('PATCH', '/me', token: token, body: {'first_name': name.first, 'last_name': name.last}));
 
+  /// The user's own logins and wrong passwords, newest first.
+  Future<PagedList<Activity>> logins(String token, {int page = 1}) async => PagedList.fromJson(
+        await _request('GET', '/me/logins?page=$page', token: token) as Map<String, dynamic>,
+        Activity.fromJson,
+      );
+
   /// Also logs out every other device.
   Future<void> changePassword(String token, String current, String password) =>
       _request('PUT', '/me/password', token: token, body: {'current_password': current, 'password': password});
@@ -216,9 +222,9 @@ class Api {
 
   Future<ApiUser> removeAvatar(String token) async => _user(await _request('DELETE', '/me/avatar', token: token));
 
-  /// Asked for without an account too, so it doesn't describe this phone.
+  /// Asked for without an account too, and then it doesn't describe this phone.
   Future<Map<String, dynamic>> news(String? token) async =>
-      jsonDecode((await _send('GET', '/news', token: token, describePhone: false)).body) as Map<String, dynamic>;
+      jsonDecode((await _send('GET', '/news', token: token, describePhone: token != null)).body) as Map<String, dynamic>;
 
   Future<Uint8List> bannerPicture(int id) async =>
       (await _send('GET', '/banners/$id', describePhone: false)).bodyBytes;

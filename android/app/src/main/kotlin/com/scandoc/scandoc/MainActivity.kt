@@ -1,17 +1,28 @@
 package com.scandoc.scandoc
 
 import android.annotation.SuppressLint
+import android.content.ActivityNotFoundException
+import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
+import android.provider.DocumentsContract
 import android.provider.Settings
 import com.google.mlkit.vision.codescanner.GmsBarcodeScannerOptions
 import com.google.mlkit.vision.codescanner.GmsBarcodeScanning
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
+import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
+import java.io.File
+import java.io.IOException
 import java.security.MessageDigest
+import kotlin.concurrent.thread
 
 class MainActivity : FlutterActivity() {
+    /** The file that waits for the user to choose a folder. */
+    private var saving: Pair<File, MethodChannel.Result>? = null
+
     override fun onResume() {
         super.onResume()
         useFastestScreen()
@@ -48,6 +59,56 @@ class MainActivity : FlutterActivity() {
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "scandoc/codes").setMethodCallHandler { call, result ->
             if (call.method == "scan") scanCode(result) else result.notImplemented()
         }
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "scandoc/files").setMethodCallHandler { call, result ->
+            if (call.method == "save") saveFile(call, result) else result.notImplemented()
+        }
+    }
+
+    /**
+     * Lets the user choose a folder, and copies the file there piece by piece.
+     * A long PDF can be larger than the memory Android gives an app.
+     */
+    private fun saveFile(call: MethodCall, result: MethodChannel.Result) {
+        saving?.second?.success(false)
+        saving = File(call.argument<String>("path")!!) to result
+        val intent = Intent(Intent.ACTION_CREATE_DOCUMENT)
+            .addCategory(Intent.CATEGORY_OPENABLE)
+            .setType(call.argument<String>("type"))
+            .putExtra(Intent.EXTRA_TITLE, call.argument<String>("name"))
+        try {
+            startActivityForResult(intent, SAVE_FILE)
+        } catch (e: ActivityNotFoundException) {
+            saving = null
+            result.error("no_files_app", "This phone has no app to choose a folder with. Share the file instead.", null)
+        }
+    }
+
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        if (requestCode != SAVE_FILE) return super.onActivityResult(requestCode, resultCode, data)
+        val (file, result) = saving ?: return
+        saving = null
+        val target = data?.data
+        if (resultCode != RESULT_OK || target == null) return result.success(false)
+        thread {
+            val problem = copy(file, target)
+            runOnUiThread {
+                if (problem == null) result.success(true) else result.error("save_failed", problem, null)
+            }
+        }
+    }
+
+    /** Returns what went wrong, or null. Doesn't leave half a file behind. */
+    private fun copy(file: File, target: Uri): String? = try {
+        // "wt" empties a file that is replaced; "w" can leave its old end.
+        val output = contentResolver.openOutputStream(target, "wt") ?: throw IOException("The folder can't be opened")
+        output.use { out -> file.inputStream().use { it.copyTo(out, 1 shl 16) } }
+        null
+    } catch (e: Exception) {
+        try {
+            DocumentsContract.deleteDocument(contentResolver, target)
+        } catch (_: Exception) {
+        }
+        e.message ?: "The file could not be saved"
     }
 
     /**
@@ -89,5 +150,9 @@ class MainActivity : FlutterActivity() {
             .addOnSuccessListener { result.success(it.rawValue ?: "") }
             .addOnCanceledListener { result.success(null) }
             .addOnFailureListener { result.error("scan_failed", it.message, null) }
+    }
+
+    private companion object {
+        const val SAVE_FILE = 0x5D0C
     }
 }
