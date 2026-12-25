@@ -1,12 +1,10 @@
-import 'dart:async';
-
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 
 import '../models.dart';
 import '../services/api.dart';
 import '../state/membership_store.dart';
+import '../widgets/code_field.dart';
 import '../widgets/common.dart';
 import '../widgets/glass.dart';
 
@@ -21,37 +19,17 @@ class VerifyScreen extends StatefulWidget {
 }
 
 class _VerifyScreenState extends State<VerifyScreen> {
-  static const _wait = 60;
-
   late PendingSignUp _signUp = widget.signUp;
   final _code = TextEditingController();
   final _focus = FocusNode();
-  Timer? _timer;
-  int _seconds = _wait;
   bool _checking = false;
   String? _error;
 
   @override
-  void initState() {
-    super.initState();
-    _countDown();
-  }
-
-  @override
   void dispose() {
-    _timer?.cancel();
     _code.dispose();
     _focus.dispose();
     super.dispose();
-  }
-
-  void _countDown() {
-    _timer?.cancel();
-    _seconds = _wait;
-    _timer = Timer.periodic(const Duration(seconds: 1), (timer) {
-      setState(() => _seconds--);
-      if (_seconds <= 0) timer.cancel();
-    });
   }
 
   Future<void> _check() async {
@@ -78,20 +56,21 @@ class _VerifyScreenState extends State<VerifyScreen> {
     }
   }
 
-  Future<void> _resend() async {
+  Future<bool> _resend() async {
     final membership = context.read<MembershipStore>();
     try {
       final next = await withProgress(context, 'Sending a new code…', () => membership.resendCode(_signUp));
-      if (!mounted) return;
+      if (!mounted) return false;
       setState(() {
         _signUp = next;
         _error = null;
         _code.clear();
-        _countDown();
       });
       ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('New code sent')));
+      return true;
     } catch (e) {
       if (mounted) setState(() => _error = '$e');
+      return false;
     }
   }
 
@@ -117,28 +96,12 @@ class _VerifyScreenState extends State<VerifyScreen> {
             style: TextStyle(color: muted, height: 1.45),
           ),
           const SizedBox(height: 24),
-          TextField(
+          CodeField(
             controller: _code,
             focusNode: _focus,
-            autofocus: true,
             enabled: !_checking,
-            textAlign: TextAlign.center,
-            keyboardType: TextInputType.number,
-            autofillHints: const [AutofillHints.oneTimeCode],
-            inputFormatters: [FilteringTextInputFormatter.digitsOnly, LengthLimitingTextInputFormatter(6)],
-            style: const TextStyle(
-              fontSize: 32,
-              fontWeight: FontWeight.w700,
-              letterSpacing: 14,
-              fontFeatures: [FontFeature.tabularFigures()],
-            ),
-            decoration: InputDecoration(
-              hintText: '000000',
-              hintStyle: TextStyle(color: muted.withValues(alpha: 0.35)),
-              errorText: _error,
-              errorMaxLines: 3,
-            ),
-            onChanged: (_) {
+            error: _error,
+            onChanged: () {
               setState(() => _error = null);
               _check();
             },
@@ -151,10 +114,7 @@ class _VerifyScreenState extends State<VerifyScreen> {
                 : const Text('Confirm email'),
           ),
           const SizedBox(height: 8),
-          TextButton(
-            onPressed: _seconds > 0 || _checking ? null : _resend,
-            child: Text(_seconds > 0 ? 'Send a new code in $_seconds s' : 'Send a new code'),
-          ),
+          ResendButton(enabled: !_checking, onResend: _resend),
           TextButton(
             onPressed: _checking ? null : () => Navigator.of(context).pop(),
             child: const Text('Change my details'),

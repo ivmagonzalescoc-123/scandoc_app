@@ -6,6 +6,7 @@ import '../../state/membership_store.dart';
 import '../../widgets/common.dart';
 import 'activity_screen.dart';
 import 'admin_common.dart';
+import 'news_screens.dart';
 import 'revenue_screen.dart';
 import 'users_screen.dart';
 import 'vouchers_screen.dart';
@@ -61,7 +62,7 @@ class AdminTab extends StatelessWidget {
             Card(
               child: Column(
                 children: [
-                  link(Icons.people_outline, 'Users', 'Disable accounts, change Premium', const UsersScreen()),
+                  link(Icons.people_outline, 'Users', 'Members and staff: Premium, passwords, status', const UsersScreen()),
                   link(
                     Icons.insights,
                     'Activity',
@@ -73,6 +74,18 @@ class AdminTab extends StatelessWidget {
                   link(Icons.receipt_long, 'Subscriptions', 'Who got Premium, and how', const SubscriptionsScreen()),
                   link(Icons.confirmation_number_outlined, 'Vouchers', 'Give away Premium', const VouchersScreen()),
                   if (user.isAdmin) link(Icons.payments_outlined, 'Revenue', 'Admins only', const RevenueScreen()),
+                ],
+              ),
+            ),
+            const SizedBox(height: 24),
+            const SectionTitle('Announce'),
+            Card(
+              child: Column(
+                children: [
+                  link(Icons.percent, 'Discounts', 'Lower the prices, such as for a holiday', const DiscountsScreen()),
+                  link(Icons.campaign_outlined, 'Memos', 'Tell everyone with an account', const ManageMemosScreen()),
+                  link(Icons.image_outlined, 'Banners', 'Promotion pictures on the home page', const BannersScreen()),
+                  link(Icons.system_update, 'App updates', 'Tell people about a new version', const ReleasesScreen()),
                 ],
               ),
             ),

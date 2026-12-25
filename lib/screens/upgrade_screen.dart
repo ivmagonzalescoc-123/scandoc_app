@@ -3,17 +3,16 @@ import 'package:provider/provider.dart';
 
 import '../models.dart';
 import '../state/membership_store.dart';
+import '../state/news_store.dart';
 import '../theme.dart';
 import '../widgets/common.dart';
 import '../widgets/glass.dart';
 import '../widgets/voucher.dart';
 import 'auth_screen.dart';
 
-/// What a voucher costs. A year is 12 months at the monthly price, less 20%.
-/// Keep `config/membership.php` in the API in step.
 const _plans = [
-  (id: 'monthly', title: 'Monthly', price: '₱149 / month', note: 'No automatic renewal'),
-  (id: 'yearly', title: 'Yearly', price: '₱1,430 / year', note: 'Save 20%'),
+  (id: 'monthly', title: 'Monthly', per: 'month'),
+  (id: 'yearly', title: 'Yearly', per: 'year'),
 ];
 
 const _features = [
@@ -26,6 +25,7 @@ const _features = [
   ('Download and share as pictures', true),
   ('PDFs with searchable text', true),
   ('No watermark, without ads', false),
+  ('Save as Word and PowerPoint', false),
   ('Draw, highlight, type and sign without ads', false),
   ('Magic color, Vivid, Lighten and Grayscale', false),
   ('Book and whiteboard scanning', false),
@@ -48,6 +48,8 @@ class _UpgradeScreenState extends State<UpgradeScreen> {
   Widget build(BuildContext context) {
     final membership = context.watch<MembershipStore>();
     final user = membership.user;
+    final prices = context.watch<NewsStore>().prices;
+    final chosen = prices[_choice]!;
     final theme = Theme.of(context);
     final muted = theme.colorScheme.onSurfaceVariant;
 
@@ -147,10 +149,19 @@ class _UpgradeScreenState extends State<UpgradeScreen> {
                             children: [
                               Text(p.title, style: const TextStyle(fontWeight: FontWeight.w600)),
                               const SizedBox(height: 4),
-                              Text(p.price, style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w800)),
+                              if (prices[p.id]!.isDiscounted)
+                                Text(
+                                  pesos(prices[p.id]!.full),
+                                  semanticsLabel: 'Instead of ${pesos(prices[p.id]!.full)}',
+                                  style: TextStyle(color: muted, decoration: TextDecoration.lineThrough),
+                                ),
+                              Text(
+                                '${pesos(prices[p.id]!.price)} / ${p.per}',
+                                style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w800),
+                              ),
                               const SizedBox(height: 4),
                               Text(
-                                p.note,
+                                prices[p.id]!.isDiscounted ? '${prices[p.id]!.percent}% off' : 'No automatic renewal',
                                 style: TextStyle(
                                   fontSize: 13,
                                   fontWeight: FontWeight.w600,
@@ -168,7 +179,10 @@ class _UpgradeScreenState extends State<UpgradeScreen> {
             ),
             const SizedBox(height: 12),
             Text(
-              'Yearly promo: ₱1,430 instead of ₱1,788. That is 20% less than paying ₱149 every month.',
+              !chosen.isDiscounted
+                  ? '${pesos(chosen.price)} for one ${_choice == 'monthly' ? 'month' : 'year'} of Premium.'
+                  : '${chosen.offer}: ${pesos(chosen.price)} instead of ${pesos(chosen.full)}'
+                      '${chosen.endsAt == null ? '.' : ', until ${MaterialLocalizations.of(context).formatMediumDate(chosen.endsAt!.subtract(const Duration(seconds: 1)))}.'}',
               textAlign: TextAlign.center,
               style: TextStyle(fontWeight: FontWeight.w600, color: premiumText(context)),
             ),

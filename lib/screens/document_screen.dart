@@ -145,9 +145,10 @@ class _DocumentScreenState extends State<DocumentScreen> {
             PopupMenuButton<Future<void> Function(BuildContext, ScanDocument)>(
               tooltip: 'More',
               onSelected: (action) => action(context, doc),
-              itemBuilder: (_) => const [
-                PopupMenuItem(value: sharePictures, child: Text('Share as pictures')),
-                PopupMenuItem(value: showDocumentText, child: Text('Copy text')),
+              itemBuilder: (_) => [
+                PopupMenuItem(value: exportToOffice, child: _locked('Word or PowerPoint', fullAccess)),
+                const PopupMenuItem(value: sharePictures, child: Text('Share as pictures')),
+                const PopupMenuItem(value: showDocumentText, child: Text('Copy text')),
               ],
             ),
           ],

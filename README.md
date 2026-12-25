@@ -19,6 +19,7 @@ To unlock everything for everyone while testing, run with `--dart-define=FREE_FO
 | Download pages as pictures to the gallery, or share them; copy recognized text | ✓ | ✓ |
 | 13 paper sizes (A3 to A6, B4, B5, Letter, Legal, ID card…), portrait or landscape | ✓ | ✓ |
 | Save and share PDF, with searchable text (OCR) | ✓ (small watermark) | ✓ (no watermark) |
+| Save and share as Word (text to edit) or PowerPoint (a picture per slide) | | ✓ |
 | Remove the watermark from one document by watching an ad, no account needed | ✓ | not needed |
 | Brightness, contrast and sharpness; one page or all | | ✓ |
 | Reorder pages, cut selected pages into a new document | | ✓ |
@@ -31,6 +32,8 @@ To unlock everything for everyone while testing, run with `--dart-define=FREE_FO
   Android and VisionKit on iOS. On Android the app must not declare the CAMERA
   permission (see `AndroidManifest.xml`); on iOS the plugin asks for it.
 - PDFs: built on the device with [`pdf`](https://pub.dev/packages/pdf), on a background isolate.
+- Word and PowerPoint: `office_builder.dart` writes the files itself, offline. Word gets the recognized text in paragraphs,
+  without the layout, tables, drawings or signatures; pages without text become pictures. Google Docs and Slides open both.
 - Joining PDFs: `add_pages_screen.dart` shows small previews to choose pages and where they go; only the chosen pages
   are rendered in full.
 - Imported PDFs: each page is rendered to an image at 150 dpi (via `printing`), so it can be previewed, rotated and
@@ -38,6 +41,8 @@ To unlock everything for everyone while testing, run with `--dart-define=FREE_FO
 - Text recognition: [`google_mlkit_text_recognition`](https://pub.dev/packages/google_mlkit_text_recognition), on the
   device, Latin script only. It runs on the first export of each page and is cached next to the page image. The text
   is placed invisibly over the scan (`assets/fonts/Roboto-Regular.ttf`, Apache 2.0).
+- Smoothness: animations follow the screen's own refresh rate. On Android, `MainActivity.kt` asks for the fastest one up to
+  120 Hz, because many phones keep apps at 60 Hz otherwise. A phone in battery saver can still stay at 60.
 - A batch scan returns at most 50 pages (`maxBatchPages` in `scanner.dart`). This is an app setting, not a scanner limit.
 
 ## Page editing
@@ -66,6 +71,8 @@ from the page images. The user is told when this happens.
 
 No account is needed to scan and save. The network is only used to sign up / log in, upgrade or cancel, change the
 name, photo or password, watch an ad, and quietly re-check the account when the app opens or comes back to the foreground (skipped offline).
+When it opens, the app also asks the server for news (see below), with or without an account. That request doesn't
+describe the phone, and its last answer is kept for when the phone is offline.
 The account and its Premium end date are cached (token in the secure keychain/keystore), so Premium works offline
 until the paid period ends.
 
@@ -76,12 +83,42 @@ People give their name, mobile number, email and password, agree to the terms, a
 `termsVersion` there and `terms_version` in the API's `config/membership.php`, and everyone is asked again. Details about
 the phone (`services/device.dart`) are only sent for people who agreed.
 
+**Forgot password?** on the login screen sends a code to the email, and the code sets a new password
+(`forgot_password_screen.dart`). It needs the same setup; without it, staff can reset the password under Admin.
+
 Profile photos are cut to a 256 pixel JPEG (about 20 KB) on the phone before they are uploaded.
 
 ## Admins and moderators
 
 They can use every feature and get an Admin tab for managing accounts, Premium and vouchers. Activity shows sign-ups,
 logins, phones and unusual behaviour, and can block a phone or an address. Only admins see revenue and can add staff. The API checks the role on every request; see `../scandoc-api/README.md` for the first admin.
+
+### Users
+
+Under Admin > Users, members and staff have their own tabs. Both can be sorted by the date people registered or by when
+they were last seen, meaning the last login or the last time they opened the app. Nobody else can change the account of
+the main admin, which is the admin with `ADMIN_EMAIL` in the API.
+
+### Vouchers
+
+Under Admin > Vouchers, admins and moderators see all vouchers by state (active, partly used, fully used, given to
+people, off or expired) and by length. **Export codes** takes every code in the chosen category, also those not scrolled
+to yet: copied, or as a table for Excel or Google Sheets. A new voucher is either a **code to share**, or goes to
+**chosen people** (up to 100 at once): their Premium starts right away, and time they still had is kept.
+
+### Announcements
+
+Under Admin > Announce, admins and moderators can:
+
+- **Discounts:** lower the monthly or yearly price by a percentage, for chosen days or until turned off, for everyone or only
+  for first-time subscribers. The largest one counts. A person's own price is on their page under Admin > Users.
+- **Memos:** a message everyone with an account sees once when they open the app, and can read again behind the bell. It is
+  not a push notification: a closed app shows nothing.
+- **Banners:** promotion pictures on the home page, until someone closes them on their phone. They can open a link.
+- **App updates:** a version and the link to its APK. Older versions ask to update every time the app is opened (again after
+  30 minutes in the background), with a "Later" button.
+
+`NewsStore` loads all of it from `GET /api/news`.
 
 ## Run it
 
@@ -127,7 +164,8 @@ lib/
     edge_detector.dart         Finds the paper in a photo
     layout.dart                Paper sizes and image placement (shared by preview and PDF)
     pdf_builder.dart           PDF writer and watermark
-    exporter.dart              Save / share PDFs and pictures
+    office_builder.dart        Word and PowerPoint writer
+    exporter.dart              Save / share PDFs, Word, PowerPoint and pictures
     ads.dart                   Rewarded ads
     device.dart                What the phone tells the API about itself
     storage.dart               App storage for page images and the document list
@@ -135,8 +173,9 @@ lib/
   state/
     documents_store.dart       Scan, append, cut, remove, rotate, reorder (saved to disk)
     membership_store.dart      Account session, offline cache, premium gating
+    news_store.dart            Prices, memos, promotion pictures and new versions
   screens/                     Documents, document editor, profile, password, login, upgrade
-  screens/admin/               Users, subscriptions, vouchers, activity and revenue, for admins and moderators
+  screens/admin/               Users, subscriptions, vouchers, activity, announcements and revenue, for staff
   widgets/                     Glass surfaces and tab bar, document actions, paper preview
 ```
 
@@ -147,7 +186,8 @@ lib/
   **For a beta, add `--dart-define=UNITY_TEST_MODE=true`.** Unity's terms forbid real ads for beta testers, and
   [its fraud system can disable the project](https://docs.unity.com/ads/en-us/manual/FAQ).
 - **Premium is sold with vouchers.** The voucher sheet shows who to contact (`developerName` and `developerFacebook` in
-  `lib/config.dart`); staff create the codes under Admin. Set the prices in `upgrade_screen.dart`. App stores generally
+  `lib/config.dart`); staff create the codes under Admin. The full prices are in the API's `config/membership.php`, with a
+  copy in `PlanPrice` (`lib/models.dart`) for phones that were never online. App stores generally
   require their own billing instead.
 - **Host the API on HTTPS** and build with `--dart-define=API_URL=https://...`. Add
   `--obfuscate --split-debug-info=build/symbols` to make the app harder to take apart, and keep that folder to read

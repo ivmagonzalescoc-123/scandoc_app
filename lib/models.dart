@@ -444,6 +444,142 @@ class PendingSignUp {
   String get email => details.email;
 }
 
+/// A forgotten password that waits for the code from the email.
+class PendingReset {
+  const PendingReset(this.token, this.email);
+
+  final String token, email;
+}
+
+/// What a plan costs one person, in centavos.
+class PlanPrice {
+  const PlanPrice(this.full, [int? price, this.percent = 0, this.offer, this.endsAt]) : _price = price ?? full;
+
+  factory PlanPrice.fromJson(Map<String, dynamic> j) => PlanPrice(
+        j['full_cents'] as int,
+        j['price_cents'] as int,
+        j['percent'] as int,
+        j['offer'] as String?,
+        _date(j['ends_at']),
+      );
+
+  final int full, percent;
+  final int _price;
+
+  /// Name of the discount.
+  final String? offer;
+  final DateTime? endsAt;
+
+  /// The phone can be offline when a discount ends.
+  bool get isDiscounted => percent > 0 && (endsAt == null || endsAt!.isAfter(DateTime.now()));
+  int get price => isDiscounted ? _price : full;
+
+  /// For someone new, until the server was reached once. Keep in step with
+  /// `config/membership.php` in the API.
+  static const defaults = {
+    'monthly': PlanPrice(12900),
+    'yearly': PlanPrice(154800, 123800, 20, 'First-time subscribers'),
+  };
+
+  static Map<String, PlanPrice> all(dynamic json) => {
+        ...defaults,
+        for (final MapEntry(:key, :value) in (json as Map<String, dynamic>? ?? const {}).entries)
+          key: PlanPrice.fromJson(value as Map<String, dynamic>),
+      };
+}
+
+/// In whole pesos, like the server.
+int discounted(int cents, int percent) => (cents * (100 - percent) / 10000).round() * 100;
+
+/// 123800 -> '₱1,238'.
+String pesos(int cents) =>
+    '₱${(cents / 100).round().toString().replaceAllMapped(RegExp(r'\d(?=(\d{3})+$)'), (m) => '${m[0]},')}';
+
+/// A percentage off that staff started.
+class Discount {
+  Discount.fromJson(Map<String, dynamic> j)
+      : id = j['id'] as int,
+        name = j['name'] as String,
+        percent = j['percent'] as int,
+        period = j['period'] as String?,
+        firstTimeOnly = j['first_time_only'] as bool,
+        startsAt = _date(j['starts_at']),
+        // It ends at midnight; people know it by its last day.
+        endsAt = _date(j['ends_at'])?.subtract(const Duration(seconds: 1)),
+        status = j['status'] as String;
+
+  final int id, percent;
+  final String name;
+
+  /// 'monthly', 'yearly', or null for both.
+  final String? period;
+  final bool firstTimeOnly;
+  final DateTime? startsAt, endsAt;
+
+  /// 'off', 'planned', 'active' or 'ended'.
+  final String status;
+}
+
+/// A message from staff to everyone with an account.
+class Memo {
+  Memo.fromJson(Map<String, dynamic> j)
+      : id = j['id'] as int,
+        title = j['title'] as String,
+        body = j['body'] as String,
+        createdAt = _date(j['created_at'])!;
+
+  final int id;
+  final String title, body;
+  final DateTime createdAt;
+}
+
+/// A promotion picture on the home page.
+class PromoBanner {
+  PromoBanner.fromJson(Map<String, dynamic> j)
+      : id = j['id'] as int,
+        width = j['width'] as int,
+        height = j['height'] as int,
+        link = j['link'] as String?,
+        endsAt = _date(j['ends_at']);
+
+  final int id, width, height;
+  final String? link;
+  final DateTime? endsAt;
+
+  bool get ended => endsAt?.isBefore(DateTime.now()) ?? false;
+}
+
+/// A version of the app, and where to download it.
+class AppRelease {
+  AppRelease.fromJson(Map<String, dynamic> j)
+      : id = j['id'] as int,
+        version = j['version'] as String,
+        link = j['link'] as String,
+        notes = j['notes'] as String? ?? '',
+        createdAt = _date(j['created_at'])!;
+
+  final int id;
+  final String version, link, notes;
+  final DateTime createdAt;
+}
+
+/// Everything staff announced.
+class News {
+  const News({this.prices = PlanPrice.defaults, this.memos = const [], this.banners = const [], this.release});
+
+  factory News.fromJson(Map<String, dynamic> j) => News(
+        prices: PlanPrice.all(j['prices']),
+        memos: [for (final m in j['memos'] as List) Memo.fromJson(m as Map<String, dynamic>)],
+        banners: [for (final b in j['banners'] as List) PromoBanner.fromJson(b as Map<String, dynamic>)],
+        release: j['release'] == null ? null : AppRelease.fromJson(j['release'] as Map<String, dynamic>),
+      );
+
+  final Map<String, PlanPrice> prices;
+  final List<Memo> memos;
+  final List<PromoBanner> banners;
+  final AppRelease? release;
+}
+
 /// 'monthly' -> 'Monthly'.
 String periodLabel(String? period) =>
     period == null || period.isEmpty ? '' : period[0].toUpperCase() + period.substring(1);
@@ -473,7 +609,9 @@ class ManagedUser {
   ManagedUser(this.account, {
     required this.disabled,
     required this.canManage,
+    this.mainAdmin = false,
     this.createdAt,
+    this.lastSeen,
     this.emailVerified = true,
   });
 
@@ -481,7 +619,9 @@ class ManagedUser {
         ApiUser.fromJson(j),
         disabled: j['disabled'] as bool,
         canManage: j['can_manage'] as bool,
+        mainAdmin: j['main_admin'] as bool? ?? false,
         createdAt: _date(j['created_at']),
+        lastSeen: _date(j['last_seen_at']),
         emailVerified: j['email_verified'] as bool? ?? true,
       );
 
@@ -490,7 +630,20 @@ class ManagedUser {
 
   /// Whether the signed-in admin or moderator may change this account.
   final bool canManage;
+
+  /// The owner of ScanDoc, whose account no other admin can change.
+  final bool mainAdmin;
   final DateTime? createdAt;
+
+  /// When this person last logged in or opened the app. Null if never, or if
+  /// the signed-in moderator may not see it.
+  final DateTime? lastSeen;
+
+  String get roleLabel => mainAdmin
+      ? 'Main admin'
+      : account.isStaff
+          ? periodLabel(account.role)
+          : 'Member';
 
   /// Whether the user entered the code sent to their email.
   final bool emailVerified;
@@ -653,6 +806,8 @@ class SubscriptionEvent {
 
   String get how => switch (source) {
         'purchase' => 'Purchased',
+        // Staff gave it directly, so the person never saw the code.
+        'voucher' when actor != null => 'Voucher from $actor',
         'voucher' => 'Voucher ${voucher ?? ''}'.trim(),
         'staff' => 'By ${actor ?? 'staff'}',
         _ => 'By the user',
@@ -668,7 +823,8 @@ class Voucher {
         usedCount = j['used_count'] as int,
         expiresAt = _date(j['expires_at']),
         disabled = j['disabled'] as bool,
-        redeemable = j['redeemable'] as bool;
+        redeemable = j['redeemable'] as bool,
+        givenTo = (j['given_to'] as List?)?.cast<String>();
 
   final int id;
   final String code;
@@ -678,6 +834,21 @@ class Voucher {
   final DateTime? expiresAt;
   final bool disabled;
   final bool redeemable;
+
+  /// The names of the people staff gave it to. Null for a code to share.
+  final List<String>? givenTo;
+
+  bool get fullyUsed => usedCount >= maxUses;
+
+  String get status => givenTo != null
+      ? 'Given'
+      : fullyUsed
+          ? 'Fully used'
+          : disabled
+              ? 'Turned off'
+              : redeemable
+                  ? 'Active'
+                  : 'Expired';
 }
 
 class Overview {

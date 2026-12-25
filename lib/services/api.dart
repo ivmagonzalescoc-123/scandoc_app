@@ -30,8 +30,12 @@ class ApiException implements Exception {
 
 typedef FullName = ({String first, String last});
 
+/// The parts of the news staff can delete, by their address on the server.
+enum NewsKind { discounts, memos, banners, releases }
+
 typedef UserDetails = ({
   ManagedUser user,
+  Map<String, PlanPrice> prices,
   List<SubscriptionEvent> events,
   List<UserDevice> devices,
   List<Activity> activities,
@@ -80,6 +84,8 @@ class Api {
     String? token,
     Map<String, dynamic>? body,
     http.MultipartFile? file,
+    Map<String, String> fields = const {},
+    bool describePhone = true,
     Duration timeout = _timeout,
   }) async {
     if (kReleaseMode && !apiUrl.startsWith('https://')) {
@@ -87,13 +93,15 @@ class Api {
     }
     final url = Uri.parse('$apiUrl$path');
     final http.BaseRequest request = file != null
-        ? (http.MultipartRequest(method, url)..files.add(file))
+        ? (http.MultipartRequest(method, url)
+          ..files.add(file)
+          ..fields.addAll(fields))
         : http.Request(method, url);
     request.headers.addAll({
       'Accept': 'application/json',
       if (body != null) 'Content-Type': 'application/json',
       if (token != null) 'Authorization': 'Bearer $token',
-      if ((token == null || shareDevice) && device.isNotEmpty) ...{...device, 'X-Premium-Uses': '$premiumUses'},
+      if (describePhone && (token == null || shareDevice) && device.isNotEmpty) ...{...device, 'X-Premium-Uses': '$premiumUses'},
     });
     if (body != null) (request as http.Request).body = jsonEncode(body);
 
@@ -164,6 +172,25 @@ class Api {
         }),
       );
 
+  /// Emails a code to choose a new password. The server doesn't tell whether
+  /// the email has an account.
+  Future<PendingReset> requestPasswordReset(String email) async {
+    final data = await _request('POST', '/auth/password/forgot', body: {'email': email});
+    return PendingReset(data['reset'] as String, data['email'] as String);
+  }
+
+  /// Also logs out every other device.
+  Future<AuthResult> confirmPasswordReset(String reset, String code, String password, String deviceName) async =>
+      _auth(
+        await _request('POST', '/auth/password/reset', body: {
+          'reset': reset,
+          'code': code,
+          'password': password,
+          'device_name': deviceName,
+          'terms_version': termsVersion,
+        }),
+      );
+
   Future<ApiUser> acceptTerms(String token) async =>
       _user(await _request('POST', '/me/terms', token: token, body: {'terms_version': termsVersion}));
 
@@ -189,6 +216,13 @@ class Api {
 
   Future<ApiUser> removeAvatar(String token) async => _user(await _request('DELETE', '/me/avatar', token: token));
 
+  /// Asked for without an account too, so it doesn't describe this phone.
+  Future<Map<String, dynamic>> news(String? token) async =>
+      jsonDecode((await _send('GET', '/news', token: token, describePhone: false)).body) as Map<String, dynamic>;
+
+  Future<Uint8List> bannerPicture(int id) async =>
+      (await _send('GET', '/banners/$id', describePhone: false)).bodyBytes;
+
   Future<ApiUser> cancelSubscription(String token) async =>
       _user(await _request('DELETE', '/subscription', token: token));
 
@@ -200,8 +234,23 @@ class Api {
   Future<Overview> overview(String token) async =>
       Overview.fromJson(await _request('GET', '/admin/overview', token: token) as Map<String, dynamic>);
 
-  Future<PagedList<ManagedUser>> users(String token, {String search = '', String filter = 'all', int page = 1}) async {
-    final query = Uri(queryParameters: {'search': search, 'filter': filter, 'page': '$page'}).query;
+  /// Either the staff or the members, newest first or by when they were
+  /// last seen.
+  Future<PagedList<ManagedUser>> users(
+    String token, {
+    required bool staff,
+    String search = '',
+    String filter = 'all',
+    bool byLastSeen = false,
+    int page = 1,
+  }) async {
+    final query = Uri(queryParameters: {
+      'group': staff ? 'staff' : 'members',
+      'search': search,
+      'filter': filter,
+      'sort': byLastSeen ? 'last_seen' : 'registered',
+      'page': '$page',
+    }).query;
     return PagedList.fromJson(
       await _request('GET', '/admin/users?$query', token: token) as Map<String, dynamic>,
       ManagedUser.fromJson,
@@ -214,6 +263,7 @@ class Api {
       devices: [for (final d in data['devices'] as List? ?? []) UserDevice.fromJson(d as Map<String, dynamic>)],
       activities: [for (final a in data['activities'] as List? ?? []) Activity.fromJson(a as Map<String, dynamic>)],
       user: _managed(data['user']),
+      prices: PlanPrice.all(data['prices']),
       events: [for (final e in data['events'] as List) SubscriptionEvent.fromJson(e as Map<String, dynamic>)],
     );
   }
@@ -271,10 +321,37 @@ class Api {
         SubscriptionEvent.fromJson,
       );
 
-  Future<PagedList<Voucher>> vouchers(String token, {int page = 1}) async => PagedList.fromJson(
-        await _request('GET', '/admin/vouchers?page=$page', token: token) as Map<String, dynamic>,
+  /// [status] and [period] are 'all' or one of the choices in the voucher list.
+  Future<PagedList<Voucher>> vouchers(
+    String token, {
+    String status = 'all',
+    String period = 'all',
+    int page = 1,
+  }) async =>
+      PagedList.fromJson(
+        await _request('GET', '/admin/vouchers?${_voucherQuery(status, period)}&page=$page', token: token)
+            as Map<String, dynamic>,
         Voucher.fromJson,
       );
+
+  /// Every code to share that matches, up to [maxExport], newest first.
+  Future<List<Voucher>> exportVouchers(String token, {required String status, required String period}) async => [
+        for (final v in await _request('GET', '/admin/vouchers/export?${_voucherQuery(status, period)}', token: token)
+            as List)
+          Voucher.fromJson(v as Map<String, dynamic>),
+      ];
+
+  static const maxExport = 5000;
+
+  String _voucherQuery(String status, String period) =>
+      Uri(queryParameters: {'status': status, if (period != 'all') 'period': period}).query;
+
+  /// Gives everyone in [userIds] Premium right away, without a code.
+  Future<Voucher> giveVoucher(String token, {required String period, required List<int> userIds}) async =>
+      Voucher.fromJson(await _request('POST', '/admin/vouchers', token: token, body: {
+        'period': period,
+        'user_ids': userIds,
+      }) as Map<String, dynamic>);
 
   Future<Voucher> createVoucher(String token, {required String period, required int maxUses, int? validDays}) async =>
       Voucher.fromJson(await _request('POST', '/admin/vouchers', token: token, body: {
@@ -287,6 +364,62 @@ class Api {
         await _request('PATCH', '/admin/vouchers/$id', token: token, body: {'disabled': disabled})
             as Map<String, dynamic>,
       );
+
+  Future<PagedList<Discount>> discounts(String token, {int page = 1}) => _news(token, NewsKind.discounts, page, Discount.fromJson);
+  Future<PagedList<Memo>> memos(String token, {int page = 1}) => _news(token, NewsKind.memos, page, Memo.fromJson);
+  Future<PagedList<PromoBanner>> banners(String token, {int page = 1}) =>
+      _news(token, NewsKind.banners, page, PromoBanner.fromJson);
+  Future<PagedList<AppRelease>> releases(String token, {int page = 1}) =>
+      _news(token, NewsKind.releases, page, AppRelease.fromJson);
+
+  Future<PagedList<T>> _news<T>(String token, NewsKind kind, int page, T Function(Map<String, dynamic>) item) async =>
+      PagedList.fromJson(
+        await _request('GET', '/admin/${kind.name}?page=$page', token: token) as Map<String, dynamic>,
+        item,
+      );
+
+  /// [period] is null for every plan. Without [endsAt] it goes on until it is
+  /// turned off.
+  Future<void> createDiscount(
+    String token, {
+    required String name,
+    required int percent,
+    required String? period,
+    required bool firstTimeOnly,
+    DateTime? startsAt,
+    DateTime? endsAt,
+  }) =>
+      _request('POST', '/admin/discounts', token: token, body: {
+        'name': name,
+        'percent': percent,
+        'period': period,
+        'first_time_only': firstTimeOnly,
+        'starts_at': startsAt?.toUtc().toIso8601String(),
+        'ends_at': endsAt?.toUtc().toIso8601String(),
+      });
+
+  Future<Discount> setDiscountDisabled(String token, int id, bool disabled) async => Discount.fromJson(
+        await _request('PATCH', '/admin/discounts/$id', token: token, body: {'disabled': disabled})
+            as Map<String, dynamic>,
+      );
+
+  Future<void> createMemo(String token, String title, String body) =>
+      _request('POST', '/admin/memos', token: token, body: {'title': title, 'body': body});
+
+  Future<void> createBanner(String token, Uint8List jpeg, {String link = '', int? days}) => _send(
+        'POST',
+        '/admin/banners',
+        token: token,
+        file: http.MultipartFile.fromBytes('picture', jpeg, filename: 'banner.jpg'),
+        fields: {if (link.isNotEmpty) 'link': link, if (days != null) 'days': '$days'},
+      );
+
+  Future<void> createRelease(String token, {required String version, required String link, String notes = ''}) =>
+      _request('POST', '/admin/releases',
+          token: token, body: {'version': version, 'link': link, 'notes': notes.isEmpty ? null : notes});
+
+  Future<void> deleteNews(String token, NewsKind kind, int id) =>
+      _request('DELETE', '/admin/${kind.name}/$id', token: token);
 
   // Admins only.
 

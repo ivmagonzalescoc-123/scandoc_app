@@ -15,6 +15,7 @@ import '../theme.dart';
 import '../widgets/common.dart';
 import '../widgets/document_actions.dart';
 import '../widgets/glass.dart';
+import '../widgets/news.dart';
 import '../widgets/paper_preview.dart';
 import 'document_screen.dart';
 import 'page_editor_screen.dart';
@@ -284,9 +285,11 @@ class _DocumentsTabState extends State<DocumentsTab> {
                         style: TextButton.styleFrom(foregroundColor: premiumText(context)),
                         child: const Text('Upgrade', style: TextStyle(fontWeight: FontWeight.w700)),
                       ),
+                    if (membership.user != null) const MemoBell(),
                   ],
                 ),
                 const SizedBox(height: 16),
+                const PromoBanners(),
                 _ScanBed(
                   onSingle: _busy ? null : () => _scan(ScanMode.single),
                   onBatch: _busy ? null : () => _scan(ScanMode.batch),

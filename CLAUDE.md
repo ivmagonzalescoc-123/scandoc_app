@@ -1,6 +1,6 @@
 # ScanDoc: status and plan
 
-Notes for the next session, and for Ivan. Last updated: December 24, 2026. Keep the status and the plan current when
+Notes for the next session, and for Ivan. Last updated: December 25, 2026. Keep the status and the plan current when
 something is finished. How things work is in [README.md](README.md) and in `../scandoc-api/README.md`; it isn't repeated here.
 
 ## Where things are
@@ -9,19 +9,31 @@ something is finished. How things work is in [README.md](README.md) and in `../s
 - The API is live at `https://scandoc-api-x4a4.onrender.com` (Render, database on TiDB Cloud). Every push to its `main`
   goes live and runs the migrations.
 - ScanDoc is a **beta, shared as an Android APK only**. It is not in any app store.
-- Newest APK: `build/app/outputs/flutter-apk/ScanDoc-beta.apk`, version 0.2.2+4, with test ads, signed with the debug key
-  of Ivan's PC.
+- Newest APK: `build/app/outputs/flutter-apk/ScanDoc-beta.apk`, version 0.3.0+5, built on December 25, 2026, with test ads,
+  signed with the debug key of Ivan's PC. It needs the API of the same day (four new migrations), so put that live first.
 
 ## Decided
 
 - **Keep Unity's test ads during the beta** (December 24, 2026). Unity's terms forbid real ads for beta testers, and clicks
   in an app that isn't live can get the project disabled: https://docs.unity.com/ads/en-us/manual/FAQ. Don't load real
   ads while testing.
-- **Premium is sold with vouchers.** People contact Ivan on Facebook, and staff make the code. ₱149 a month, ₱1,430 a year.
+- **Premium is sold with vouchers.** People contact Ivan on Facebook, and staff make the code. Since December 25,
+  2026: ₱129 a month, and a year is ₱1,548 (12 months), or ₱1,238 (20% off) for first-time subscribers. Someone who only had
+  a free week still counts as first-time.
+- **A voucher can go straight to chosen people**, without a code (Ivan's wish, December 25, 2026). It starts right away.
+- The tab bar is navy with a notch, and the open tab's icon in a circle (Ivan's design). No line above the icon.
+- **Moderators can use every announcement tool** (Ivan's wish): discounts, memos, banners and app updates.
 - Drawing and signing are Premium, or one ad per document.
 - Sign-up codes are sent from a Gmail account through the Gmail API. It is not "Continue with Google".
+- A forgotten password is reset with a code by email too (Ivan's wish, December 25, 2026). This also works for staff, so the
+  email of every admin must be a real mailbox that only they can open.
+- Word and PowerPoint export is Premium and made on the phone (December 25, 2026). No online converter, because files stay
+  on the phone. Excel is left out until the app can recognize tables.
 - Phones are blocked by a device ID, because Android hides MAC addresses. People without an account are not tracked.
 - Moderators can see activity and block too. Revenue is for admins only.
+- **Nobody can change the main admin's account** (Ivan's wish, December 25, 2026): the admin with `ADMIN_EMAIL` in Render, so
+  that must be Ivan's account.
+- Admin screens must be easy for first-time moderators: plain words, few choices, members and staff apart.
 - **Editing is one page at a time, in full** (Ivan's wish, December 24, 2026): Edit never starts with selecting pages.
   Selecting is for the view of all pages, by holding one.
 - No cloud sharing of PDFs. Files stay on the phone.
@@ -34,6 +46,7 @@ The automated tests pass, but none of this has been tried on a phone yet:
 
 - [ ] Sign up with a new email: the code arrives, then the welcome animation. If no code is asked for,
       `GOOGLE_REFRESH_TOKEN` is missing in Render. For other errors, look at Render's logs.
+- [ ] Log out and use "Forgot password?": the code arrives, the new password works, and a second phone is logged out
 - [ ] Admin > Activity shows the sign-up with the time, IP address and phone, and doesn't mark the app as changed
 - [ ] Block and unblock a second phone
 - [ ] Existing accounts are asked to agree to the terms
@@ -42,6 +55,14 @@ The automated tests pass, but none of this has been tried on a phone yet:
 - [ ] Import a PDF and tap Sign at the top: choose a page, place the signature, save the PDF
 - [ ] Edit a document of several pages: the first page opens in full, swiping is smooth, pinching out shows all pages, a tap
       opens one, holding selects several to delete together. Try "Apply to all" with a filter and with a signature
+- [ ] Save a scan as Word and as PowerPoint, and open both on the phone and in Google Docs
+- [ ] Admin > Announce: a discount for some days, a memo, a banner (close it with X), and a version higher than the phone's
+- [ ] Admin > Users: the Members and Staff tabs, sorting by last seen, and "Main admin" beside Ivan's own account. If it is
+      beside another account, set `ADMIN_EMAIL` in Render
+- [ ] Admin > Vouchers: the categories, export codes as a table and open it in Google Sheets, and give Premium to two
+      people. They see it the next time they open the app
+- [ ] The circle in the tab bar slides smoothly, and nothing is hidden behind the phone's own buttons
+- [ ] On a 90 or 120 Hz phone, scrolling is smoother than before. Developer options > "Show refresh rate" shows the number
 - [ ] Join chosen pages of two PDFs, QR mode, Magic color
 - [ ] Watch a test ad to remove the watermark, and to sign
 
@@ -61,11 +82,14 @@ ID, so phone blocks stop working, and testers must uninstall once, which deletes
 - [ ] Ask Unity support whether an APK shared outside the stores can count as launched
 - [ ] Add Ivan's own phones in the Unity dashboard (Testing > Add Test Device)
 - [ ] Build with real ads: leave out `UNITY_TEST_MODE=true`
-- [ ] Have the terms (`lib/terms.dart`) checked against the Data Privacy Act of 2012. They are a draft
+- [ ] Have the terms (`lib/terms.dart`) checked against the Data Privacy Act of 2012. They are a draft,
+      and say that Google sends the sign-up code, but not yet the code for a forgotten password. The app also asks for news when it opens without an account
 - [ ] Add "Delete my account" to the app and the API
 
 ### Later, if wanted
 
+- **Real push notifications** for memos, which also show while the app is closed. Needs a free Firebase project from Ivan:
+  `google-services.json` in the app, and a service account key in Render. Memos now only show when the app is opened.
 - Online payments. `POST /api/subscription` gives Premium without payment on a local server only, and answers 503 online.
 
 ## Build the beta APK
@@ -82,7 +106,7 @@ Then copy `app-release.apk` to `ScanDoc-beta.apk` in the same folder. If the API
 
 - Never put passwords, the Google client secret, the refresh token or `key.properties` in Git or in a chat. They belong in
   Render > Environment or on the PC.
-- Commit or push only when Ivan asks.
+- Ivan always commits and pushes himself. Don't do it; tell him when the API and the app are ready, and which goes first.
 - The PC has 8 GB of memory: don't run the tests, `dart analyze` and a build at the same time. Two `flutter test` runs at
   once break the build folder.
 - The API needs PHP 8.3 (`C:\laragon\bin\php\php-8.3.30-Win32-vs16-x64\php.exe`). The `php` in the PATH is 8.2 and fails.

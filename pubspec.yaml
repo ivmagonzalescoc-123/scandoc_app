@@ -1,12 +1,13 @@
 name: scandoc
 description: "A new Flutter project."
 publish_to: 'none'
-version: 0.2.2+4
+version: 0.3.0+5
 
 environment:
   sdk: ^3.13.5
 
 dependencies:
+  archive: ^4.7.1
   cunning_document_scanner: ^3.1.0
   file_picker: ^13.4.1
   flutter:

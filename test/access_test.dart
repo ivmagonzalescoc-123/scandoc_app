@@ -13,6 +13,7 @@ import 'package:scandoc/services/api.dart';
 import 'package:scandoc/services/storage.dart';
 import 'package:scandoc/state/documents_store.dart';
 import 'package:scandoc/state/membership_store.dart';
+import 'package:scandoc/state/news_store.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 /// Someone without an account, on the Free plan. Run with
@@ -41,6 +42,7 @@ void main() {
       providers: [
         ChangeNotifierProvider.value(value: store),
         ChangeNotifierProvider(create: (_) => MembershipStore(Api(), prefs, null, null, null)),
+        ChangeNotifierProvider(create: (c) => NewsStore(c.read<MembershipStore>(), prefs)),
       ],
       child: MaterialApp(home: screen),
     ));
@@ -82,6 +84,16 @@ void main() {
     await tester.tap(find.text('Cut'));
     await tester.pumpAndSettle();
     expect(find.text('Premium feature'), freeForAll ? findsNothing : findsOneWidget);
+  });
+
+  testWidgets('Word and PowerPoint need Premium', (tester) async {
+    await pump(tester, const DocumentScreen(docId: 'd'));
+    await tester.tap(find.byTooltip('More'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Word or PowerPoint'));
+    await tester.pumpAndSettle();
+    expect(find.text('Premium feature'), freeForAll ? findsNothing : findsOneWidget);
+    expect(find.text('Save as Word'), freeForAll ? findsOneWidget : findsNothing);
   });
 
   testWidgets('only the free filters work without Premium', (tester) async {

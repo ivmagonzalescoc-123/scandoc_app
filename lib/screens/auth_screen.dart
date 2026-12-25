@@ -8,6 +8,7 @@ import '../services/api.dart';
 import '../state/membership_store.dart';
 import '../widgets/common.dart';
 import '../widgets/glass.dart';
+import 'forgot_password_screen.dart';
 import 'terms_screen.dart';
 import 'upgrade_screen.dart';
 import 'verify_screen.dart';
@@ -105,6 +106,13 @@ class _AuthScreenState extends State<AuthScreen> {
       MaterialPageRoute<ApiUser>(builder: (_) => VerifyScreen(signUp: pending!)),
     );
     if (user != null && mounted) _welcome(user);
+  }
+
+  Future<void> _forgotPassword() async {
+    final user = await Navigator.of(context).push(
+      MaterialPageRoute<ApiUser>(builder: (_) => ForgotPasswordScreen(email: _email.text)),
+    );
+    if (user != null && mounted) _finish(context, user);
   }
 
   static const _boxes = ['first_name', 'last_name', 'phone', 'email', 'password'];
@@ -214,6 +222,14 @@ class _AuthScreenState extends State<AuthScreen> {
               ],
             ),
           ),
+          if (!_signup)
+            Align(
+              alignment: Alignment.centerRight,
+              child: TextButton(
+                onPressed: _loading ? null : _forgotPassword,
+                child: const Text('Forgot password?'),
+              ),
+            ),
           if (_signup) ...[
             const SizedBox(height: 16),
             Text(

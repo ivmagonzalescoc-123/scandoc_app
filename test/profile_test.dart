@@ -16,6 +16,7 @@ import 'package:scandoc/services/scanner.dart';
 import 'package:scandoc/services/storage.dart';
 import 'package:scandoc/state/documents_store.dart';
 import 'package:scandoc/state/membership_store.dart';
+import 'package:scandoc/state/news_store.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 Map<String, dynamic> _user(String? avatar) => {
@@ -101,10 +102,12 @@ void main() {
     tester.view.devicePixelRatio = 3;
     addTearDown(tester.view.reset);
     final membership = await store();
+    final prefs = await SharedPreferences.getInstance();
     await tester.pumpWidget(MultiProvider(
       providers: [
         ChangeNotifierProvider(create: (_) => DocumentsStore(Storage(Directory.systemTemp), [])),
         ChangeNotifierProvider.value(value: membership),
+        ChangeNotifierProvider(create: (_) => NewsStore(membership, prefs)),
       ],
       child: const MaterialApp(home: HomeScreen()),
     ));

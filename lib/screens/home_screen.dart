@@ -3,8 +3,11 @@ import 'package:provider/provider.dart';
 
 import '../state/documents_store.dart';
 import '../state/membership_store.dart';
+import '../state/news_store.dart';
 import '../widgets/common.dart';
 import '../widgets/glass.dart';
+import '../widgets/nav_bar.dart';
+import '../widgets/news.dart';
 import 'admin/admin_tab.dart';
 import 'documents_tab.dart';
 import 'profile_tab.dart';
@@ -19,10 +22,38 @@ class HomeScreen extends StatefulWidget {
 
 class _HomeScreenState extends State<HomeScreen> {
   int _tab = 0;
+  late final NewsStore _news = context.read<NewsStore>();
+  bool _announcing = false;
+
+  /// Shows a new version or a new memo, unless someone is already busy
+  /// elsewhere in the app. Then it waits for the next time.
+  Future<void> _announce() async {
+    if (_announcing || !mounted || context.read<MembershipStore>().mustAcceptTerms) return;
+    if (!(ModalRoute.of(context)?.isCurrent ?? false)) return;
+    _announcing = true;
+    try {
+      final release = _news.takeUpdate();
+      if (release != null) await showUpdate(context, release, _news.installed);
+      if (!mounted) return;
+      final memo = _news.takeMemo();
+      if (memo != null) await showMemo(context, memo);
+    } finally {
+      _announcing = false;
+    }
+  }
+
+  @override
+  void dispose() {
+    _news.removeListener(_announce);
+    super.dispose();
+  }
 
   @override
   void initState() {
     super.initState();
+    _news.addListener(_announce);
+    // The last known news, before the server answers.
+    WidgetsBinding.instance.addPostFrameCallback((_) => _announce());
     if (!context.read<DocumentsStore>().storage.recovered) return;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
@@ -52,7 +83,7 @@ class _HomeScreenState extends State<HomeScreen> {
           if (isStaff) tab == 2 ? const AdminTab() : const SizedBox(),
         ],
       ),
-      bottomNavigationBar: GlassNavBar(
+      bottomNavigationBar: NotchedNavBar(
         index: tab,
         onSelected: (i) => setState(() => _tab = i),
         items: [

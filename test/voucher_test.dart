@@ -8,6 +8,7 @@ import 'package:scandoc/models.dart';
 import 'package:scandoc/screens/upgrade_screen.dart';
 import 'package:scandoc/services/api.dart';
 import 'package:scandoc/state/membership_store.dart';
+import 'package:scandoc/state/news_store.dart';
 import 'package:scandoc/widgets/voucher.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -39,10 +40,21 @@ void main() {
       'id': 1, 'name': 'Ana', 'email': 'ana@example.com', 'role': 'user',
       'membership': {'plan': 'free', 'period': null, 'expires_at': null},
     });
-    final store = MembershipStore(api, await SharedPreferences.getInstance(), 't', free, null);
+    final prefs = await SharedPreferences.getInstance();
+    final store = MembershipStore(api, prefs, 't', free, null);
     await tester.pumpWidget(
-      ChangeNotifierProvider.value(value: store, child: const MaterialApp(home: UpgradeScreen())),
+      MultiProvider(
+        providers: [
+          ChangeNotifierProvider.value(value: store),
+          ChangeNotifierProvider(create: (_) => NewsStore(store, prefs)),
+        ],
+        child: const MaterialApp(home: UpgradeScreen()),
+      ),
     );
+    // Before the server was reached: the prices for someone new.
+    await tester.scrollUntilVisible(find.text('₱1,238 / year'), 200);
+    expect(find.text('₱129 / month'), findsOneWidget);
+    expect(find.text('₱1,548'), findsOneWidget);
     await tester.scrollUntilVisible(find.text('Get Premium with a voucher'), 200);
     await tester.pumpAndSettle();
     await tester.tap(find.text('Get Premium with a voucher'));

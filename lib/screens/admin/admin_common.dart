@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
@@ -98,12 +100,16 @@ class PagedListView<T> extends StatefulWidget {
     required this.load,
     required this.itemBuilder,
     required this.empty,
+    this.header,
     this.cards = true,
   });
 
   final Future<PagedList<T>> Function(Api api, String token, int page) load;
   final Widget Function(BuildContext context, T item, Future<void> Function() reload) itemBuilder;
   final String empty;
+
+  /// Goes above the items, with how many there are on all pages together.
+  final Widget Function(BuildContext context, int total)? header;
 
   /// Puts every item on a card.
   final bool cards;
@@ -115,6 +121,7 @@ class PagedListView<T> extends StatefulWidget {
 class _PagedListViewState<T> extends State<PagedListView<T>> {
   List<T> _items = [];
   int _page = 0;
+  int _total = 0;
   int _generation = 0;
   bool _hasMore = true;
   bool _loading = false;
@@ -126,26 +133,38 @@ class _PagedListViewState<T> extends State<PagedListView<T>> {
     _next();
   }
 
-  Future<void> _reload() {
+  /// Starts over. With [keepPlace] it loads as many pages as there were, so a
+  /// long list stays where it was scrolled to.
+  Future<void> _reload({bool keepPlace = false}) {
     _generation++;
     _loading = false;
-    return _next(restart: true);
+    return _next(restart: true, pages: keepPlace && _page > 1 ? _page : 1);
   }
 
-  Future<void> _next({bool restart = false}) async {
+  Future<void> _next({bool restart = false, int pages = 1}) async {
     if (_loading || (!restart && !_hasMore)) return;
     final generation = _generation;
-    final page = restart ? 1 : _page + 1;
+    final first = restart ? 1 : _page + 1;
     setState(() {
       _loading = true;
       _error = null;
     });
     try {
-      final result = await context.read<MembershipStore>().call((api, token) => widget.load(api, token, page));
-      if (!mounted || generation != _generation) return;
+      final membership = context.read<MembershipStore>();
+      final items = restart ? <T>[] : [..._items];
+      late PagedList<T> result;
+      var page = first;
+      while (true) {
+        result = await membership.call((api, token) => widget.load(api, token, page));
+        if (!mounted || generation != _generation) return;
+        items.addAll(result.items);
+        if (!result.hasMore || page >= first + pages - 1) break;
+        page++;
+      }
       setState(() {
-        _items = restart ? result.items : [..._items, ...result.items];
+        _items = items;
         _page = page;
+        _total = result.total;
         _hasMore = result.hasMore;
         _loading = false;
       });
@@ -160,6 +179,7 @@ class _PagedListViewState<T> extends State<PagedListView<T>> {
 
   @override
   Widget build(BuildContext context) {
+    final header = _items.isEmpty ? null : widget.header;
     return RefreshIndicator(
       onRefresh: _reload,
       child: NotificationListener<ScrollNotification>(
@@ -170,10 +190,12 @@ class _PagedListViewState<T> extends State<PagedListView<T>> {
         child: ListView.builder(
           padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
           physics: const AlwaysScrollableScrollPhysics(),
-          itemCount: _items.length + 1,
-          itemBuilder: (context, i) {
+          itemCount: _items.length + (header == null ? 1 : 2),
+          itemBuilder: (context, row) {
+            if (header != null && row == 0) return header(context, _total);
+            final i = header == null ? row : row - 1;
             if (i < _items.length) {
-              final item = widget.itemBuilder(context, _items[i], _reload);
+              final item = widget.itemBuilder(context, _items[i], () => _reload(keepPlace: true));
               return Padding(
                 padding: EdgeInsets.only(bottom: widget.cards ? 8 : 14),
                 child: widget.cards ? Card(child: item) : item,
@@ -193,6 +215,71 @@ class _PagedListViewState<T> extends State<PagedListView<T>> {
       ),
     );
   }
+}
+
+/// Finds accounts. [onSearch] is called once the typing pauses.
+class UserSearchField extends StatefulWidget {
+  const UserSearchField({super.key, required this.onSearch});
+
+  final ValueChanged<String> onSearch;
+
+  @override
+  State<UserSearchField> createState() => _UserSearchFieldState();
+}
+
+class _UserSearchFieldState extends State<UserSearchField> {
+  Timer? _typing;
+
+  @override
+  void dispose() {
+    _typing?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => Padding(
+        padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+        child: TextField(
+          decoration: const InputDecoration(
+            prefixIcon: Icon(Icons.search),
+            hintText: 'Name, email or mobile number',
+          ),
+          autocorrect: false,
+          onChanged: (text) {
+            _typing?.cancel();
+            _typing = Timer(const Duration(milliseconds: 400), () => widget.onSearch(text.trim()));
+          },
+        ),
+      );
+}
+
+/// A row of choices that scrolls sideways when it doesn't fit.
+class FilterChips extends StatelessWidget {
+  const FilterChips({super.key, required this.choices, required this.selected, required this.onSelected});
+
+  /// What to call each choice.
+  final Map<String, String> choices;
+  final String selected;
+  final ValueChanged<String> onSelected;
+
+  @override
+  Widget build(BuildContext context) => SingleChildScrollView(
+        scrollDirection: Axis.horizontal,
+        padding: const EdgeInsets.symmetric(horizontal: 16),
+        child: Row(
+          children: [
+            for (final MapEntry(:key, :value) in choices.entries)
+              Padding(
+                padding: const EdgeInsets.only(right: 8),
+                child: ChoiceChip(
+                  label: Text(value),
+                  selected: selected == key,
+                  onSelected: (_) => onSelected(key),
+                ),
+              ),
+          ],
+        ),
+      );
 }
 
 class EventTile extends StatelessWidget {

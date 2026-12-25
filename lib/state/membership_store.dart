@@ -23,7 +23,10 @@ class MembershipStore extends ChangeNotifier {
     }
     _api.shareDevice = _user?.termsAccepted ?? false;
     _api.premiumUses = _prefs.getInt(_premiumUsesKey) ?? 0;
-    _lifecycle = AppLifecycleListener(onResume: refresh);
+    _lifecycle = AppLifecycleListener(onResume: () {
+      // Closing the scanner or a share sheet counts as coming back too.
+      if (DateTime.now().difference(_checkedAt).abs() >= _checkAgainAfter) refresh();
+    });
     refresh();
   }
 
@@ -45,6 +48,10 @@ class MembershipStore extends ChangeNotifier {
   Uint8List? _avatar;
   String? _avatarVersion;
   late final AppLifecycleListener _lifecycle;
+
+  /// When the server was last asked about the account.
+  DateTime _checkedAt = DateTime.now();
+  static const _checkAgainAfter = Duration(minutes: 1);
 
   /// Signed-in user from the last successful sync, or null without an account.
   ApiUser? get user => _user;
@@ -167,6 +174,7 @@ class MembershipStore extends ChangeNotifier {
   Future<void> refresh() async {
     final token = _token;
     if (token == null) return;
+    _checkedAt = DateTime.now();
     try {
       final user = await _api.me(token);
       // The user may have logged out while a sleeping server was starting.
@@ -176,9 +184,17 @@ class MembershipStore extends ChangeNotifier {
       // Token revoked or account removed: continue without an account.
       if (e.status == 401 && _token == token) await _clearSession();
     } on NetworkException {
-      // Offline: keep using the cached account.
+      // Offline: keep using the cached account, and ask again when coming back.
+      _checkedAt = DateTime(2000);
     }
   }
+
+  /// What staff announced, and the prices for whoever is logged in, if anyone.
+  Future<Map<String, dynamic>> fetchNews() => _api.news(_token);
+  Future<Uint8List> bannerPicture(int id) => _api.bannerPicture(id);
+
+  /// The version of the app on this phone, or empty if it isn't known.
+  String get appVersion => _api.device['X-App-Version'] ?? '';
 
   static String get _deviceName => Platform.isIOS ? 'iOS device' : 'Android device';
 
@@ -202,6 +218,16 @@ class MembershipStore extends ChangeNotifier {
   Future<ApiUser> verifySignUp(PendingSignUp signUp, String code) async {
     final res = await _api.verify(signUp.token, code, _deviceName);
     await _saveSession(res.token, res.user);
+    return res.user;
+  }
+
+  Future<PendingReset> requestPasswordReset(String email) => _api.requestPasswordReset(email.trim().toLowerCase());
+
+  /// Sets the new password and logs in.
+  Future<ApiUser> resetPassword(PendingReset reset, String code, String password) async {
+    final res = await _api.confirmPasswordReset(reset.token, code, password, _deviceName);
+    await _saveSession(res.token, res.user);
+    unawaited(_syncAvatar());
     return res.user;
   }
 

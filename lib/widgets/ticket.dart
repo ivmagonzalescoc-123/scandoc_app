@@ -8,7 +8,7 @@ enum TearSide { top, right, bottom, left }
 /// One piece of a ticket: rounded outside, with a notch at both ends of the
 /// side it tears along. Put two next to each other to make a ticket.
 class TicketPiece extends StatelessWidget {
-  const TicketPiece({super.key, required this.tear, this.gradient, this.perforated = false, required this.child});
+  const TicketPiece({super.key, required this.tear, this.gradient, this.perforated = false, this.radius = 20, required this.child});
 
   final TearSide tear;
 
@@ -17,6 +17,9 @@ class TicketPiece extends StatelessWidget {
 
   /// Draws the dashed line. Set it on one of the two pieces.
   final bool perforated;
+
+  /// How round the outer corners are.
+  final double radius;
   final Widget child;
 
   @override
@@ -29,6 +32,7 @@ class TicketPiece extends StatelessWidget {
         gradient,
         gradient == null ? glass.edge : null,
         perforated ? Theme.of(context).colorScheme.outline.withValues(alpha: 0.6) : null,
+        radius,
       ),
       child: Material(type: MaterialType.transparency, child: child),
     );
@@ -36,15 +40,16 @@ class TicketPiece extends StatelessWidget {
 }
 
 class _TicketPainter extends CustomPainter {
-  _TicketPainter(this.side, this.fill, this.gradient, this.edge, this.dashes);
+  _TicketPainter(this.side, this.fill, this.gradient, this.edge, this.dashes, this.radius);
 
-  static const _radius = 20.0, _notch = 9.0;
+  static const _notch = 9.0;
   static const _directions = [Offset(1, 0), Offset(0, 1), Offset(-1, 0), Offset(0, -1)];
 
   final int side;
   final Color fill;
   final Gradient? gradient;
   final Color? edge, dashes;
+  final double radius;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -58,7 +63,7 @@ class _TicketPainter extends CustomPainter {
     for (var i = 1; i <= 4; i++) {
       final c = (side + i) % 4;
       final notched = c == side || c == next;
-      final r = notched ? _notch : _radius;
+      final r = notched ? _notch : radius;
       final start = corners[c] - _directions[(c + 3) % 4] * r;
       final end = corners[c] + _directions[c] * r;
       i == 1 ? path.moveTo(start.dx, start.dy) : path.lineTo(start.dx, start.dy);
@@ -91,5 +96,5 @@ class _TicketPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(_TicketPainter old) =>
-      old.side != side || old.fill != fill || old.gradient != gradient || old.edge != edge || old.dashes != dashes;
+      old.side != side || old.fill != fill || old.gradient != gradient || old.edge != edge || old.dashes != dashes || old.radius != radius;
 }

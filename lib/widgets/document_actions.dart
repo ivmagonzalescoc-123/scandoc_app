@@ -7,7 +7,6 @@ import '../screens/markup_screen.dart';
 import '../screens/page_editor_screen.dart';
 import '../services/ads.dart';
 import '../services/exporter.dart';
-import '../services/storage.dart';
 import '../state/documents_store.dart';
 import '../state/membership_store.dart';
 import 'common.dart';
@@ -31,13 +30,61 @@ Future<void> exportPdf(BuildContext context, ScanDocument doc, {required bool sh
   if (!watermark && !doc.watermarkRemoved) membership.notePremiumUse();
   try {
     final bytes = await withProgress(context, 'Building PDF…', () => createPdf(doc, storage, watermark: watermark));
-    if (share) {
-      await sharePdf(doc, bytes);
-    } else if (await savePdf(doc, bytes) && context.mounted) {
-      _snack(context, 'Saved ${safeFileName(doc.name)}');
-    }
+    if (context.mounted) await _deliver(context, doc, bytes, ExportFormat.pdf, share: share);
   } catch (e) {
     if (context.mounted) showMessage(context, 'Could not export PDF', '$e');
+  }
+}
+
+Future<void> _deliver(
+  BuildContext context,
+  ScanDocument doc,
+  Uint8List bytes,
+  ExportFormat format, {
+  required bool share,
+}) async {
+  if (share) {
+    await shareFile(doc, bytes, format);
+  } else if (await saveFile(doc, bytes, format) && context.mounted) {
+    _snack(context, 'Saved ${format.fileName(doc)}');
+  }
+}
+
+/// Word and PowerPoint files, for Premium.
+Future<void> exportToOffice(BuildContext context, ScanDocument doc) async =>
+    requirePremium(context, 'Exporting to Word and PowerPoint', () => _chooseOffice(context, doc));
+
+Future<void> _chooseOffice(BuildContext context, ScanDocument doc) async {
+  final choice = await showGlassSheet<(ExportFormat, bool)>(
+    context,
+    title: 'Word or PowerPoint',
+    builder: (sheet) => [
+      for (final (format, share, icon, title, subtitle) in const [
+        (ExportFormat.word, false, Icons.article_outlined, 'Save as Word', 'Text you can edit, without the layout or signatures'),
+        (ExportFormat.word, true, Icons.ios_share, 'Share as Word', 'Send it, or open it in Google Docs'),
+        (ExportFormat.powerPoint, false, Icons.slideshow, 'Save as PowerPoint', 'Every page as a picture on its own slide'),
+        (ExportFormat.powerPoint, true, Icons.ios_share, 'Share as PowerPoint', 'Send it, or open it in Google Slides'),
+      ])
+        ListTile(
+          leading: Icon(icon),
+          title: Text(title),
+          subtitle: Text(subtitle),
+          onTap: () => Navigator.pop(sheet, (format, share)),
+        ),
+    ],
+  );
+  if (choice == null || !context.mounted) return;
+  final (format, share) = choice;
+  final storage = context.read<DocumentsStore>().storage;
+  try {
+    final bytes = await withProgress(context, 'Building the ${format.label} file…', () => createOffice(doc, storage, format));
+    if (!context.mounted) return;
+    if (bytes == null) {
+      return showMessage(context, 'No text found', 'ScanDoc could not read any text on these pages. Try PowerPoint or PDF, which keep them as pictures.');
+    }
+    await _deliver(context, doc, bytes, format, share: share);
+  } catch (e) {
+    if (context.mounted) showMessage(context, 'Could not export to ${format.label}', '$e');
   }
 }
 
@@ -285,6 +332,13 @@ Future<void> showDocumentMenu(BuildContext context, ScanDocument doc) async {
           leading: const Icon(Icons.ios_share),
           title: const Text('Share PDF'),
           onTap: () => Navigator.pop(sheet, (BuildContext c, ScanDocument d) => exportPdf(c, d, share: true)),
+        ),
+        ListTile(
+          leading: const Icon(Icons.article_outlined),
+          title: const Text('Word or PowerPoint'),
+          subtitle: const Text('Also for Google Docs and Slides'),
+          trailing: context.read<MembershipStore>().hasFullAccess ? null : const PremiumLock(),
+          onTap: () => Navigator.pop(sheet, exportToOffice),
         ),
         ListTile(
           leading: const Icon(Icons.draw_outlined),

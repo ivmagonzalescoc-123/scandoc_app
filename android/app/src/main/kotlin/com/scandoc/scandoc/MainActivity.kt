@@ -12,6 +12,34 @@ import io.flutter.plugin.common.MethodChannel
 import java.security.MessageDigest
 
 class MainActivity : FlutterActivity() {
+    override fun onResume() {
+        super.onResume()
+        useFastestScreen()
+    }
+
+    /**
+     * Many phones keep apps at 60 Hz unless they ask for more. This asks for the
+     * fastest rate the screen has at its resolution, up to 120 Hz. The phone can
+     * still choose a slower one, such as in battery saver.
+     */
+    private fun useFastestScreen() {
+        val screen = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            display
+        } else {
+            @Suppress("DEPRECATION")
+            windowManager.defaultDisplay
+        } ?: return
+        val now = screen.mode
+        val best = screen.supportedModes
+            // Rates are reported like 119.88 or 120.00001.
+            .filter { it.physicalWidth == now.physicalWidth && it.physicalHeight == now.physicalHeight && it.refreshRate < 121 }
+            .maxByOrNull { it.refreshRate } ?: return
+        val attributes = window.attributes
+        if (attributes.preferredDisplayModeId == best.modeId) return
+        attributes.preferredDisplayModeId = best.modeId
+        window.attributes = attributes
+    }
+
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "scandoc/device").setMethodCallHandler { call, result ->

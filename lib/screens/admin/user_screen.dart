@@ -106,6 +106,7 @@ class UserScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final isAdmin = context.select<MembershipStore, bool>((m) => m.user?.isAdmin ?? false);
+    final myId = context.select<MembershipStore, int?>((m) => m.user?.id);
     final loc = MaterialLocalizations.of(context);
 
     return AppScaffold(
@@ -160,10 +161,19 @@ class UserScreen extends StatelessWidget {
               child: Column(
                 children: [
                   ListTile(title: const Text('Plan'), subtitle: Text(plan)),
-                  ListTile(title: const Text('Role'), subtitle: Text(periodLabel(account.role))),
+                  ListTile(
+                    title: const Text('Price for this person'),
+                    subtitle: Text([
+                      for (final MapEntry(:key, value: p) in data.prices.entries)
+                        '${periodLabel(key)} ${pesos(p.price)}${p.isDiscounted ? ' (${p.offer}, ${p.percent}% off)' : ''}',
+                    ].join('\n')),
+                  ),
+                  ListTile(title: const Text('Role'), subtitle: Text(user.roleLabel)),
                   ListTile(title: const Text('Status'), subtitle: Text(user.disabled ? 'Disabled' : 'Active')),
                   if (user.createdAt != null)
-                    ListTile(title: const Text('Joined'), subtitle: Text(loc.formatMediumDate(user.createdAt!))),
+                    ListTile(title: const Text('Registered'), subtitle: Text(loc.formatShortDate(user.createdAt!))),
+                  if (user.lastSeen != null)
+                    ListTile(title: const Text('Last seen'), subtitle: Text(formatWhen(context, user.lastSeen!))),
                 ],
               ),
             ),
@@ -204,7 +214,7 @@ class UserScreen extends StatelessWidget {
                 OutlinedButton(
                   onPressed: () async {
                     final role = await _choose(context, 'Change role', {
-                      'user': 'User',
+                      'user': 'Member: no staff tools',
                       'moderator': 'Moderator: manages users and vouchers',
                       'admin': 'Admin: full access, including revenue',
                     });
@@ -234,7 +244,13 @@ class UserScreen extends StatelessWidget {
                 child: Text(user.disabled ? 'Enable account' : 'Disable account'),
               ),
             ] else
-              const Text('You can’t change this account.'),
+              Text(
+                account.id == myId
+                    ? 'This is your account. You can change it under Profile.'
+                    : user.mainAdmin
+                        ? 'This is the main admin. Nobody else can change this account.'
+                        : 'Only admins can change the accounts of staff.',
+              ),
             if (data.devices.isNotEmpty) ...[
               const SizedBox(height: 24),
               const SectionTitle('Phones'),

@@ -202,7 +202,7 @@ final _random = Random();
 String newId() =>
     '${DateTime.now().microsecondsSinceEpoch.toRadixString(36)}${_random.nextInt(1 << 30).toRadixString(36)}';
 
-String safeFileName(String name) {
+String safeFileName(String name, [String extension = 'pdf']) {
   final cleaned = name.replaceAll(RegExp(r'[\\/:*?"<>|]+'), ' ').replaceAll(RegExp(r'\s+'), ' ').trim();
-  return '${cleaned.isEmpty ? 'Scan' : cleaned}.pdf';
+  return '${cleaned.isEmpty ? 'Scan' : cleaned}.$extension';
 }

@@ -16,6 +16,7 @@ import 'package:scandoc/services/api.dart';
 import 'package:scandoc/services/storage.dart';
 import 'package:scandoc/state/documents_store.dart';
 import 'package:scandoc/state/membership_store.dart';
+import 'package:scandoc/state/news_store.dart';
 import 'package:scandoc/terms.dart';
 import 'package:scandoc/widgets/common.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -57,17 +58,27 @@ void main() {
             return _json({'token': 't', 'user': _user()}, 201);
           case '/auth/login':
             return _json({'token': 't', 'user': _user()}, 200);
+          case '/auth/password/forgot':
+            return _json({'reset': 'reset-${sent.length}', 'email': body['email']}, 202);
+          case '/auth/password/reset' when body['code'] != '123456':
+            return _json({'message': 'x', 'errors': {'code': ['That code isn’t right.']}}, 422);
+          case '/auth/password/reset' when body['password'] == 'password1':
+            return _json({'message': 'x', 'errors': {'password': ['This password appeared in a data leak.']}}, 422);
+          case '/auth/password/reset':
+            return _json({'token': 't', 'user': _user()}, 200);
           case '/me/terms':
             accepted = true;
         }
         return _json(_user(agreed: accepted, plan: user?.plan ?? 'free'), 200);
       }),
     );
-    final store = MembershipStore(api, await SharedPreferences.getInstance(), user == null ? null : 't', user, null);
+    final prefs = await SharedPreferences.getInstance();
+    final store = MembershipStore(api, prefs, user == null ? null : 't', user, null);
     await tester.pumpWidget(MultiProvider(
       providers: [
         ChangeNotifierProvider(create: (_) => DocumentsStore(Storage(Directory.systemTemp), [])),
         ChangeNotifierProvider.value(value: store),
+        ChangeNotifierProvider(create: (_) => NewsStore(store, prefs)),
       ],
       child: MaterialApp(home: home ?? const HomeScreen()),
     ));
@@ -154,6 +165,50 @@ void main() {
     final box = tester.widget<TextField>(find.widgetWithText(TextField, 'Mobile number'));
     expect(box.decoration!.errorText, 'Enter a mobile number like 0917 123 4567.');
     expect(find.byIcon(Icons.error_outline), findsNothing);
+  });
+
+  testWidgets('a forgotten password is replaced with the code from the email', (tester) async {
+    final store = await pump(tester);
+    Navigator.of(tester.element(find.byType(HomeScreen))).push(MaterialPageRoute<void>(builder: (_) => const AuthScreen()));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.widgetWithText(TextField, 'Email'), 'Ana@example.com ');
+    await tester.tap(find.text('Forgot password?'));
+    await tester.pumpAndSettle();
+    // The email is already filled in.
+    await tester.tap(find.text('Send code'));
+    await tester.pumpAndSettle();
+    expect(jsonDecode(sent.last.body), {'email': 'ana@example.com'});
+    final token = 'reset-${sent.length}';
+
+    final save = find.widgetWithText(FilledButton, 'Save and log in');
+    Future<void> submit(String code, String password) async {
+      await tester.enterText(find.byType(TextField).first, code);
+      await tester.enterText(find.widgetWithText(TextField, 'New password'), password);
+      await tester.pump();
+      await tester.tap(save);
+      await tester.pumpAndSettle();
+    }
+
+    expect(tester.widget<FilledButton>(save).onPressed, isNull);
+    await submit('123456', 'short');
+    expect(find.text('Use at least 8 characters'), findsOneWidget);
+    expect(sent.last.url.path, endsWith('/auth/password/forgot'));
+    await submit('111111', 'brand-new-pass');
+    expect(find.text('That code isn’t right.'), findsOneWidget);
+    // The code is kept when only the password is refused.
+    await submit('123456', 'password1');
+    expect(find.text('This password appeared in a data leak.'), findsOneWidget);
+    expect(find.text('123456'), findsOneWidget);
+    expect(store.user, isNull);
+
+    await submit('123456', 'brand-new-pass');
+    expect(jsonDecode(sent.lastWhere((r) => r.url.path.endsWith('/auth/password/reset')).body), {
+      'reset': token, 'code': '123456', 'password': 'brand-new-pass', 'device_name': 'Android device',
+      'terms_version': termsVersion,
+    });
+    expect(store.user?.email, 'ana@example.com');
+    expect(find.byType(AuthScreen), findsNothing);
+    expect(find.text('Password changed. Other devices were logged out.'), findsOneWidget);
   });
 
   testWidgets('people from before the terms agree first, and only then is the phone described', (tester) async {

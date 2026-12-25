@@ -13,6 +13,7 @@ import 'package:scandoc/services/api.dart';
 import 'package:scandoc/services/storage.dart';
 import 'package:scandoc/state/documents_store.dart';
 import 'package:scandoc/state/membership_store.dart';
+import 'package:scandoc/state/news_store.dart';
 import 'package:scandoc/theme.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -62,11 +63,13 @@ void main() {
     final scanner = _Scanner(scans), store = _Store();
     CunningDocumentScannerPlatform.instance = scanner;
     final api = Api(client: MockClient((_) async => http.Response('', 500)));
-    final membership = MembershipStore(api, await SharedPreferences.getInstance(), null, null, null);
+    final prefs = await SharedPreferences.getInstance();
+    final membership = MembershipStore(api, prefs, null, null, null);
     await tester.pumpWidget(MultiProvider(
       providers: [
         ChangeNotifierProvider<DocumentsStore>.value(value: store),
         ChangeNotifierProvider.value(value: membership),
+        ChangeNotifierProvider(create: (_) => NewsStore(membership, prefs)),
       ],
       child: MaterialApp(theme: lightTheme, home: const Scaffold(body: DocumentsTab())),
     ));

@@ -56,6 +56,42 @@ Future<Uint8List?> pickAvatar() async {
   return picked == null ? null : squarePhoto(await picked.readAsBytes());
 }
 
+/// Lets staff pick a promotion picture. Returns a JPEG the server accepts, or
+/// null if they cancelled.
+Future<Uint8List?> pickBanner() async {
+  final picked = await FilePicker.pickFile(type: FileType.image);
+  return picked == null ? null : bannerPicture(await picked.readAsBytes());
+}
+
+/// Makes a picture at most 1200 pixels wide and high, and small to download.
+Future<Uint8List> bannerPicture(Uint8List picture) async {
+  const longest = 1200, maxBytes = 500 * 1024;
+  final codec = await ui.instantiateImageCodec(picture);
+  final source = (await codec.getNextFrame()).image;
+  final scale = math.min(1.0, longest / math.max(source.width, source.height));
+  final width = math.max(1, (source.width * scale).round()), height = math.max(1, (source.height * scale).round());
+  final recorder = ui.PictureRecorder();
+  ui.Canvas(recorder)
+    ..drawColor(const ui.Color(0xFFFFFFFF), ui.BlendMode.src)
+    ..drawImageRect(
+      source,
+      ui.Rect.fromLTWH(0, 0, source.width.toDouble(), source.height.toDouble()),
+      ui.Rect.fromLTWH(0, 0, width.toDouble(), height.toDouble()),
+      ui.Paint()..filterQuality = ui.FilterQuality.medium,
+    );
+  final small = await recorder.endRecording().toImage(width, height);
+  final pixels = (await small.toByteData())!;
+  source.dispose();
+  small.dispose();
+  codec.dispose();
+  final image = img.Image.fromBytes(width: width, height: height, bytes: pixels.buffer, numChannels: 4);
+  for (final quality in const [88, 75, 60]) {
+    final jpeg = img.encodeJpg(image, quality: quality);
+    if (jpeg.length <= maxBytes) return jpeg;
+  }
+  return img.encodeJpg(image, quality: 40);
+}
+
 /// Cuts out the middle of a photo as a [size] pixel square.
 Future<Uint8List> squarePhoto(Uint8List photo, {int size = 256}) async {
   // The phone's own decoder also reads HEIC and turns sideways photos upright.
