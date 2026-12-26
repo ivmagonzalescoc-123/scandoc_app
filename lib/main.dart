@@ -6,6 +6,7 @@ import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'screens/home_screen.dart';
+import 'screens/introduction_screen.dart';
 import 'screens/opening_screen.dart';
 import 'services/api.dart';
 import 'services/device.dart';
@@ -26,10 +27,11 @@ Future<Widget> _load() async {
   final storage = await Storage.open();
   final documents = await DocumentsStore.load(storage);
   final membership = await MembershipStore.load(Api(device: await deviceHeaders()));
+  final preferences = await SharedPreferences.getInstance();
 
   final news = NewsStore(
     membership,
-    await SharedPreferences.getInstance(),
+    preferences,
     pictureFolder: Directory('${(await getApplicationCacheDirectory()).path}/banners'),
   )..start();
 
@@ -39,12 +41,17 @@ Future<Widget> _load() async {
       ChangeNotifierProvider.value(value: membership),
       ChangeNotifierProvider.value(value: news),
     ],
-    child: const ScanDocApp(),
+    child: ScanDocApp(
+      introduce: needsIntroduction(preferences, used: documents.documents.isNotEmpty || membership.user != null),
+    ),
   );
 }
 
 class ScanDocApp extends StatelessWidget {
-  const ScanDocApp({super.key});
+  const ScanDocApp({super.key, this.introduce = false});
+
+  /// Whether to start with the introduction for first-timers.
+  final bool introduce;
 
   @override
   Widget build(BuildContext context) {
@@ -53,7 +60,7 @@ class ScanDocApp extends StatelessWidget {
       debugShowCheckedModeBanner: false,
       theme: lightTheme,
       darkTheme: darkTheme,
-      home: const HomeScreen(),
+      home: introduce ? const IntroductionScreen(next: HomeScreen()) : const HomeScreen(),
     );
   }
 }

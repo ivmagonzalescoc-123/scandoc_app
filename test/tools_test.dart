@@ -193,7 +193,7 @@ void main() {
       await pump(tester, const DocumentScreen(docId: 'd'), stamps: const Stamps(watermark: OwnWatermark(text: 'COPY')));
       final navigator = tester.state<NavigatorState>(find.byType(Navigator));
       Future<void> open() async {
-        navigator.push(MaterialPageRoute<void>(builder: (_) => const StampScreen(docId: 'd')));
+        navigator.push(MaterialPageRoute<void>(builder: (_) => const StampScreen(docIds: ['d'])));
         await tester.pumpAndSettle();
         await tester.tap(find.text('Show a watermark'));
         await tester.pumpAndSettle();
@@ -215,7 +215,7 @@ void main() {
     });
 
     testWidgets('fits a small phone with the keyboard open', (tester) async {
-      await pump(tester, const StampScreen(docId: 'd'), size: const Size(320, 560));
+      await pump(tester, const StampScreen(docIds: ['d']), size: const Size(320, 560));
       tester.view.viewInsets = const FakeViewPadding(bottom: 260);
       await tester.pumpAndSettle();
       expect(tester.takeException(), isNull);

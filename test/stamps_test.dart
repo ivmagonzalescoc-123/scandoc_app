@@ -57,7 +57,7 @@ void main() {
   /// Writes a PDF, and keeps a copy to look at at SCANDOC_PDF_OUT.
   Future<Uint8List> build(ScanDocument doc, String name, {String? password, bool watermark = false}) async {
     final path = '${root.path}/$name.pdf';
-    await writePdfHere(doc, root.path, path, watermark: watermark, stampFonts: fonts, password: password);
+    await writePdfHere([(doc: doc, watermark: watermark)], root.path, path, stampFonts: fonts, password: password);
     final bytes = await File(path).readAsBytes();
     final out = Platform.environment['SCANDOC_PDF_OUT'];
     if (out != null) await File('$out.$name.pdf').writeAsBytes(bytes);

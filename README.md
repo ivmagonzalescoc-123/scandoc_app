@@ -18,6 +18,10 @@ To unlock everything for everyone while testing, run with `--dart-define=FREE_FO
 | Draw, highlight, type and sign on pages | one document per ad watched | ✓ |
 | Compare an edited page with its original | ✓ | ✓ |
 | Download pages as pictures to the gallery, or share them; copy recognized text | ✓ | ✓ |
+| Select several documents to save, share, print, move, rename, lock, filter, number or delete together | ✓ | ✓ |
+| Several documents as PDFs, pictures or one ZIP file | ✓ | ✓ |
+| Folders, and a trash that keeps deleted documents for 30 days | ✓ | ✓ |
+| Print | ✓ (small ScanDoc watermark) | ✓ (no ScanDoc watermark) |
 | 13 paper sizes (A3 to A6, B4, B5, Letter, Legal, ID card…), portrait or landscape | ✓ | ✓ |
 | Save and share PDF, with searchable text (OCR) | ✓ (small ScanDoc watermark) | ✓ (no ScanDoc watermark) |
 | PDF with a password | ✓ | ✓ |
@@ -30,7 +34,7 @@ To unlock everything for everyone while testing, run with `--dart-define=FREE_FO
 | Brightness, contrast and sharpness; one page or all | | ✓ |
 | Reorder pages, cut selected pages into a new document | | ✓ |
 | Import a PDF as a new document | ✓ | ✓ |
-| Join several PDFs and scans into one document | | ✓ |
+| Join several PDFs and scans into one document, merge documents | | ✓ |
 
 - Ads: [`unity_ads_plugin`](https://pub.dev/packages/unity_ads_plugin), rewarded ads only. An ad is loaded only when
   someone chooses to watch one (`lib/services/ads.dart`). Unity shows its own privacy prompt where the law requires it.
@@ -53,7 +57,9 @@ To unlock everything for everyone while testing, run with `--dart-define=FREE_FO
 - ID photos: [`google_mlkit_selfie_segmentation`](https://pub.dev/packages/google_mlkit_selfie_segmentation) finds the person, on the device,
   to give the photo a plain background. The phone's own camera app takes the picture, so no camera permission is needed.
 - Saving: on Android, `MainActivity.kt` copies the finished file to the chosen folder. `file_picker` would need the whole file
-  in memory, and can end the app with a long PDF.
+  in memory, and can end the app with a long PDF. Several PDFs at once go to Downloads > ScanDoc without asking: Android would need a
+  window for each file, and doesn't let an app have the Downloads folder as a whole. That needs no permission since Android 10; older
+  phones ask once.
 - Word and PowerPoint: `office_builder.dart` writes the files itself, offline. Word gets the recognized text in paragraphs,
   without the layout, tables, drawings or signatures; pages without text become pictures. Google Docs and Slides open both.
 - Joining PDFs: `add_pages_screen.dart` shows small previews to choose pages and where they go; only the chosen pages
@@ -65,6 +71,10 @@ To unlock everything for everyone while testing, run with `--dart-define=FREE_FO
   is placed invisibly over the scan (`assets/fonts/Roboto-Regular.ttf`, Apache 2.0).
 - Smoothness: animations follow the screen's own refresh rate. On Android, `MainActivity.kt` asks for the fastest one up to
   120 Hz, because many phones keep apps at 60 Hz otherwise. A phone in battery saver can still stay at 60.
+- Speed: the list of documents is read in the background when the app opens. A save only writes the documents that changed
+  (`Storage.saveDocuments`), so documents and their lists must never be changed in place. Pictures are opened by the phone itself
+  (`openImage` in `storage.dart`), not with Dart, no larger than needed, and never over 16 megapixels: Flutter squeezes a picture that is
+  too large for the phone's graphics. The loops in `image_ops.dart` avoid `clamp`, `round` and `min`, which are slow for millions of pixels.
 - A batch scan returns at most 50 pages (`maxBatchPages` in `scanner.dart`). This is an app setting, not a scanner limit.
   Premium can turn it off under Settings, after a warning that takes 10 seconds. It is on again after logging out and while there is
   no Premium. A document can have any number of pages.
@@ -76,12 +86,16 @@ page. Pinching out or the grid button shows all pages: tap one to open it, hold 
 or delete them together.
 
 Edits (`PageEdits`: filter, corners, brightness, contrast, sharpness, marks) are always applied to the untouched original in `pages/`,
-and the result is saved in `edited/`, so any change can be undone. Everything is plain Dart on a background isolate:
+and the result is saved in `edited/`, so any change can be undone. After opening the picture, all of it is plain Dart on an isolate:
 `image_ops.dart` straightens pages and applies filters, `edge_detector.dart` finds the paper.
 
 Drawings, text and signatures are `Mark`s, kept as lines and text and drawn last by `marks.dart`, which the screen uses
-too. They belong to a place on the cropped page, so cropping again removes them. Saved signatures are in
-`signatures.json` on the phone only.
+too. They belong to a place on the cropped page, so cropping again removes them. A page that is only drawn on keeps its size.
+Saved signatures are in `signatures.json` on the phone only.
+
+One finger moves a text or signature, two resize it and turn it to any angle (`markup_screen.dart`). The first 5 degrees don't count, so
+that it stays straight when someone only pinches, and within 3 degrees of upright or sideways it becomes exactly that, with a small
+vibration. One Undo takes back everything from the first finger down to the last one up.
 
 **Signing** (`signature_screen.dart`) works upright and sideways, with the Turn button. Tablets since Android 16 ignore an app that asks
 to turn, so the screen then turns itself. `ink.dart` gives the lines their shape: it takes the shaking out, makes them thin where the
@@ -93,6 +107,32 @@ on the page.
 in color (`page_changes.dart`). The tools stay in use, and every change shows at once.
 
 QR codes are read by Google's code scanner through a small channel in `MainActivity.kt`. It needs no camera permission.
+
+## Several documents at once
+
+Holding a document in the list, or tapping Select, starts selecting (`document_selection.dart`). A bar with the number, "Select all" and
+a button to close stays above the list, and the tab bar makes room for Save, Share, Merge, Move, More and Delete. More has Print, Rename,
+Lock, Watermark and page numbers, and Filter. The three dots of a document open its menu, as before.
+
+- Files are made one after the other. When someone taps Stop, or a document can't be saved, those that are left stay selected.
+- The password of every locked document is asked for first. Without one of them, nothing happens. Deleting needs no password.
+- Merging (`merge_screen.dart`) makes a new document. "Select all" puts the oldest first, because pages are usually scanned in order; it can
+  be changed by dragging. The new document gets the paper size, watermark and page numbers of the first one, and the password of the first
+  one that is locked. It uses the same page files, so it takes no space. A file is deleted when no document needs it anymore.
+- A ZIP file has the PDFs as they are, because PDFs don't get smaller. Those of locked documents keep their password in it.
+- Printing makes one PDF of all pages, each on its own paper, and gives it to Android's print window (`printFile` in `MainActivity.kt`).
+  It has no password, because the print window can't open those, and no text to search, which saves the slow part.
+- Renaming numbers them in the order they were selected. Locking leaves those alone that have a password already.
+- A filter is chosen from pictures of the first page (`filter_picker.dart`, which the page editor uses too). Moving, renaming, filters,
+  watermarks and deleting can be undone from the message at the bottom (`showUndo`).
+
+## Folders and the trash
+
+Both are kept in the document itself (`folder` and `deletedAt` in `models.dart`), outside of the lock, so they work without its password.
+
+- A folder is a name, and exists for as long as a document is in it. "All" shows every document. New scans go in the folder that is open.
+- Deleting puts documents in the trash (`trash_screen.dart`, also under Settings). `DocumentsStore.documents` leaves those out, and
+  `byId` still finds them. After 30 days they are deleted when ScanDoc starts.
 
 ## Documents with a password
 
@@ -127,6 +167,10 @@ from the page images. The user is told when this happens.
 - **The opening** (`opening_screen.dart`) is the page of the icon, with the scan line running down it while ScanDoc loads. Before
   Flutter can draw, Android shows the same page. So it is drawn in three places, which have to stay the same: `opening_screen.dart`, and
   `splash_page.xml` (up to Android 11) and `splash_icon.xml` (from Android 12) in `android/app/src/main/res/drawable`.
+- **The introduction** (`introduction_screen.dart`) comes between the opening and the home page, once, for people without documents or
+  an account on this phone. Its picture (`introduction_picture.dart`) is drawn by the app: the page of the icon is scanned, signed and
+  locked while someone goes through the three pages. It is also under Settings. The animation after signing up is another one
+  (`welcome_screen.dart`).
 - **The name** (`wordmark.dart`) follows the brand guide: Poppins Bold, with other colors on a dark background.
 
 ## Offline first
@@ -261,19 +305,19 @@ lib/
     translator.dart            Translating, and the languages to download
     id_photo.dart              Background and sheet of ID photos
     office_builder.dart        Word and PowerPoint writer
-    exporter.dart              Save / share PDFs, Word, PowerPoint and pictures
+    exporter.dart              Save / share PDFs, Word, PowerPoint, pictures and ZIP files, and print
     ads.dart                   Rewarded ads
     device.dart                What the phone tells the API about itself
     phone.dart, countries.dart Mobile numbers, and every country's calling code and length
     storage.dart               App storage for page images and the document list
     api.dart                   Client for the ScanDoc API
   state/
-    documents_store.dart       Scan, append, cut, remove, rotate, reorder (saved to disk), lock and open
+    documents_store.dart       Scan, append, cut, merge, remove, rotate, reorder (saved to disk), lock and open, folders, trash
     membership_store.dart      Account session, offline cache, premium gating
     news_store.dart            Prices, notifications, memos, promotion pictures and new versions
-  screens/                     Documents, document editor, inbox, profile, settings, password, login, upgrade
+  screens/                     Introduction, documents, document editor, inbox, profile, settings, password, login, upgrade
   screens/admin/               Users, subscriptions, vouchers, activity, announcements and revenue, for staff
-  widgets/                     Glass surfaces and tab bar, document actions, paper preview
+  widgets/                     Glass surfaces and tab bar, actions for one and for several documents, paper preview
 design/                        What the clip on the home page is made from; not part of the app
 ```
 

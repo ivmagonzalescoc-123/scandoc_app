@@ -15,6 +15,7 @@ import 'package:scandoc/state/documents_store.dart';
 import 'package:scandoc/state/membership_store.dart';
 import 'package:scandoc/state/news_store.dart';
 import 'package:scandoc/theme.dart';
+import 'package:scandoc/widgets/document_selection.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 /// Gives the prepared scans one by one; null means the user cancelled.
@@ -71,7 +72,7 @@ void main() {
         ChangeNotifierProvider.value(value: membership),
         ChangeNotifierProvider(create: (_) => NewsStore(membership, prefs)),
       ],
-      child: MaterialApp(theme: lightTheme, home: const Scaffold(body: DocumentsTab())),
+      child: MaterialApp(theme: lightTheme, home: Scaffold(body: DocumentsTab(selection: DocumentSelection()))),
     ));
     await tester.pumpAndSettle();
     await tester.tap(find.text('ID card'));

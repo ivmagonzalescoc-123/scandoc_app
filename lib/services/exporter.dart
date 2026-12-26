@@ -1,14 +1,16 @@
 import 'dart:io';
 import 'dart:isolate';
 
+import 'package:archive/archive_io.dart' show ZipFileEncoder;
 import 'package:file_picker/file_picker.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:gal/gal.dart';
 import 'package:path_provider/path_provider.dart';
+import 'package:printing/printing.dart';
 import 'package:share_plus/share_plus.dart';
 
 import '../models.dart';
-import 'image_ops.dart';
 import 'office_builder.dart';
 import 'page_text.dart';
 import 'pdf_builder.dart';
@@ -28,17 +30,35 @@ enum ExportFormat {
   String fileName(ScanDocument doc) => safeFileName(doc.name, extension);
 }
 
+const zipMimeType = 'application/zip';
+
 const _channel = MethodChannel('scandoc/files');
+
+Future<Directory> _exports() async => Directory('${(await getTemporaryDirectory()).path}/exports');
 
 /// An empty folder for what is exported next. The last export is not needed
 /// anymore: it was copied to where the user wanted it.
 Future<Directory> _exportFolder() async {
-  final dir = Directory('${(await getTemporaryDirectory()).path}/exports');
+  final dir = await _exports();
   if (await dir.exists()) await dir.delete(recursive: true);
   return dir.create(recursive: true);
 }
 
-Future<File> _exportFile(String name) async => File('${(await _exportFolder()).path}/$name');
+/// Where to write the next export. With [another], those made before it stay, to
+/// share or pack them together.
+Future<File> _exportFile(String name, {bool another = false}) async =>
+    another ? _nextTo(await _exports(), name) : File('${(await _exportFolder()).path}/$name');
+
+/// A file for the same export as those in [dir]. Documents can have the same
+/// name, but files that are shared together can't.
+File _nextTo(Directory dir, String name) {
+  final dot = name.lastIndexOf('.');
+  var file = File('${dir.path}/$name');
+  for (var i = 2; file.existsSync(); i++) {
+    file = File('${dir.path}/${name.substring(0, dot)} ($i)${name.substring(dot)}');
+  }
+  return file;
+}
 
 Future<void> _discard(File file) async {
   try {
@@ -49,43 +69,52 @@ Future<void> _discard(File file) async {
 }
 
 /// Recognizes text on new pages and makes a searchable PDF, to give to
-/// [shareFile] or [saveFile]. [watermark] is the mark of the Free plan.
+/// [shareFiles], [saveFile] or [downloadFile]. [watermark] is the mark of the
+/// Free plan.
 Future<File> createPdf(
   ScanDocument doc,
   Storage storage, {
   required bool watermark,
   String? password,
+  bool another = false,
   OnPages? onPages,
 }) async {
   await recognizeText(doc, storage.root.path, onPages: onPages);
   final font = await rootBundle.load('assets/fonts/Roboto-Regular.ttf');
-  final file = await _exportFile(ExportFormat.pdf.fileName(doc));
+  final file = await _exportFile(ExportFormat.pdf.fileName(doc), another: another);
   await writePdf(
-    doc,
+    [(doc: doc, watermark: watermark)],
     storage.root.path,
     file.path,
-    watermark: watermark,
     textFont: font,
-    stampFonts: await stampFonts(doc.stamps),
+    stampFonts: await stampFonts([doc.stamps]),
     password: password,
   );
   return file;
 }
 
-/// The font files a document's watermark and page numbers need.
-Future<Map<StampFont, ByteData>> stampFonts(Stamps stamps) async => {
+/// The font files the watermarks and page numbers of documents need.
+Future<Map<StampFont, ByteData>> stampFonts(Iterable<Stamps> all) async => {
       for (final font in {
-        ?stamps.watermark?.look.font,
-        if (stamps.numbers case final numbers?) numberLook(numbers, stamps.watermark).font,
+        for (final stamps in all) ...{
+          ?stamps.watermark?.look.font,
+          if (stamps.numbers case final numbers?) numberLook(numbers, stamps.watermark).font,
+        },
       })
         font: await rootBundle.load(font.asset),
     };
 
 /// Null when there is no text to put in a Word file.
-Future<File?> createOffice(ScanDocument doc, Storage storage, ExportFormat format, {OnPages? onPages}) async {
+Future<File?> createOffice(
+  ScanDocument doc,
+  Storage storage,
+  ExportFormat format, {
+  bool another = false,
+  OnPages? onPages,
+}) async {
   final word = format == ExportFormat.word;
   if (word && (await documentText(doc, storage, onPages: onPages)).isEmpty) return null;
-  final file = await _exportFile(format.fileName(doc));
+  final file = await _exportFile(format.fileName(doc), another: another);
   // Only pages that go in as pictures can show the watermark and page number.
   final pictures = {
     if (!doc.stamps.isNone)
@@ -106,13 +135,71 @@ Future<File?> createOffice(ScanDocument doc, Storage storage, ExportFormat forma
   return file;
 }
 
-/// Opens the system share sheet, which makes its own copy of [file]. Deletes
-/// [file] afterwards.
-Future<void> shareFile(ScanDocument doc, File file, ExportFormat format) async {
-  try {
-    await SharePlus.instance.share(ShareParams(files: [XFile(file.path, mimeType: format.mimeType)], title: doc.name));
-  } finally {
+/// Packs [files] in one ZIP file, and deletes them. They aren't made smaller:
+/// PDFs already are.
+Future<File> createZip(List<File> files, String name) async {
+  final zip = await _exportFile(safeFileName(name, 'zip'), another: true);
+  await _pack(zip.path, [for (final file in files) file.path]);
+  for (final file in files) {
     await _discard(file);
+  }
+  return zip;
+}
+
+Future<void> _pack(String zip, List<String> paths) => Isolate.run(() {
+      final encoder = ZipFileEncoder()..create(zip, level: ZipFileEncoder.store);
+      try {
+        for (final path in paths) {
+          encoder.addFileSync(File(path), null, ZipFileEncoder.store);
+        }
+      } finally {
+        encoder.closeSync();
+      }
+    });
+
+/// Opens the phone's own print window with all pages of these documents. Paper
+/// can't be locked or searched, so this PDF has no password and no text.
+Future<void> printDocuments(List<PdfPart> parts, Storage storage) async {
+  // Not with the exports: it is needed until the window is closed.
+  final folder = Directory('${(await getTemporaryDirectory()).path}/prints');
+  if (await folder.exists()) await folder.delete(recursive: true);
+  await folder.create(recursive: true);
+  final file = File('${folder.path}/print.pdf');
+  await writePdf(
+    parts,
+    storage.root.path,
+    file.path,
+    stampFonts: await stampFonts([for (final part in parts) part.doc.stamps]),
+  );
+  final name = parts.length == 1 ? parts.single.doc.name : 'ScanDoc, ${parts.length} documents';
+  if (!canDownload) {
+    await Printing.layoutPdf(onLayout: (_) => file.readAsBytes(), name: name);
+    return _discard(file);
+  }
+  try {
+    await _channel.invokeMethod<void>('print', {
+      'path': file.path,
+      'name': name,
+      'pages': parts.fold(0, (sum, part) => sum + part.doc.pages.length),
+    });
+  } on PlatformException catch (e) {
+    await _discard(file);
+    throw FileSystemException(e.message ?? 'The print window can’t be opened');
+  }
+}
+
+/// Opens the system share sheet, which makes its own copies. Deletes [files]
+/// afterwards. Returns false if the user closed it again.
+Future<bool> shareFiles(List<File> files, String mimeType, {required String title}) async {
+  try {
+    final result = await SharePlus.instance.share(
+      ShareParams(files: [for (final file in files) XFile(file.path, mimeType: mimeType)], title: title),
+    );
+    return result.status != ShareResultStatus.dismissed;
+  } finally {
+    for (final file in files) {
+      await _discard(file);
+    }
   }
 }
 
@@ -123,44 +210,52 @@ Future<void> shareBytes(String fileName, Uint8List bytes, String mimeType, {requ
   await SharePlus.instance.share(ShareParams(files: [XFile(file.path, mimeType: mimeType)], title: title));
 }
 
-/// Saves pages as JPEG pictures in the phone's photo gallery. Returns false if
-/// the user refused access to it.
-Future<bool> saveImages(ScanDocument doc, List<ScanPage> pages, Storage storage) async {
-  if (!await Gal.requestPermission()) return false;
+/// Whether pictures and downloads may be saved. Only Android 9 and older asks
+/// the user, once.
+Future<bool> maySave() => Gal.requestPermission();
+
+/// Saves pages as JPEG pictures in the phone's photo gallery, if [maySave].
+/// [onPages] gets the number of saved pages.
+Future<void> saveImages(ScanDocument doc, List<ScanPage> pages, Storage storage, {OnPages? onPages}) async {
   final base = _baseName(doc);
-  for (final page in pages) {
+  for (final (i, page) in pages.indexed) {
+    onPages?.call(i, pages.length);
     await Gal.putImageBytes(
       await picture(doc, page, storage),
       name: '$base ${doc.pages.indexOf(page) + 1}',
     );
   }
-  return true;
 }
 
 String _baseName(ScanDocument doc) => safeFileName(doc.name).replaceAll(RegExp(r'\.pdf$'), '');
 
-/// Shares every page as a JPEG picture.
-Future<void> shareImages(ScanDocument doc, Storage storage) async {
+/// Every page of these documents as a JPEG picture, to give to [shareFiles].
+Future<List<File>> createImages(List<ScanDocument> docs, Storage storage, {OnPages? onPages}) async {
   final dir = await _exportFolder();
-  final base = _baseName(doc);
-  final files = <XFile>[];
-  for (final (i, page) in doc.pages.indexed) {
-    final bytes = await picture(doc, page, storage);
-    final file = File('${dir.path}/$base ${i + 1}.jpg');
-    await file.writeAsBytes(bytes, flush: true);
-    files.add(XFile(file.path, mimeType: 'image/jpeg'));
+  final total = docs.fold(0, (sum, doc) => sum + doc.pages.length);
+  final files = <File>[];
+  try {
+    for (final doc in docs) {
+      for (final (i, page) in doc.pages.indexed) {
+        onPages?.call(files.length, total);
+        final file = _nextTo(dir, '${_baseName(doc)} ${i + 1}.jpg');
+        files.add(await file.writeAsBytes(await picture(doc, page, storage), flush: true));
+      }
+    }
+  } catch (_) {
+    // They can be from a locked document.
+    await _exportFolder();
+    rethrow;
   }
-  await SharePlus.instance.share(ShareParams(files: files, title: doc.name));
-  await _exportFolder(); // The share sheet made its own copies.
+  return files;
 }
 
 /// A page as it is shared: upright, with the document's own watermark and number.
 Future<Uint8List> picture(ScanDocument doc, ScanPage page, Storage storage) async {
-  final file = storage.resolve(page.file);
-  return doc.stamps.isNone ? _jpeg(file.path, page.rotation) : stampedPicture(doc, page, await file.readAsBytes());
+  final bytes = await storage.resolve(page.file).readAsBytes();
+  final ready = doc.stamps.isNone && page.rotation == 0 && page.file.endsWith('.jpg');
+  return ready ? bytes : stampedPicture(doc, page, bytes);
 }
-
-Future<Uint8List> _jpeg(String path, int rotation) => Isolate.run(() => pageAsJpeg(path, rotation));
 
 /// All text recognized in the document, page by page.
 Future<String> documentText(ScanDocument doc, Storage storage, {OnPages? onPages}) async {
@@ -187,6 +282,36 @@ Future<bool> saveFile(ScanDocument doc, File file, ExportFormat format) async {
     throw FileSystemException(e.message ?? 'The file could not be saved');
   } finally {
     await _discard(file);
+  }
+}
+
+/// Only Android has a folder for downloads that every app may save in.
+bool get canDownload => defaultTargetPlatform == TargetPlatform.android;
+
+/// Where [downloadFile] saves, as people see it.
+const downloadsFolder = 'Downloads > ScanDoc';
+
+/// Saves a file in [downloadsFolder] without asking where, if [maySave]. For
+/// several files, which would need as many windows otherwise. Deletes [file]
+/// afterwards.
+Future<void> downloadFile(File file, String name, String mimeType) async {
+  final request = {'path': file.path, 'name': name, 'type': mimeType};
+  try {
+    await _channel.invokeMethod<void>('download', request);
+  } on PlatformException catch (e) {
+    throw FileSystemException(e.message ?? 'The file could not be saved');
+  } finally {
+    await _discard(file);
+  }
+}
+
+/// Opens [downloadsFolder] in the phone's own file manager. Returns false if
+/// that isn't possible.
+Future<bool> showDownloads() async {
+  try {
+    return await _channel.invokeMethod<bool>('showDownloads') ?? false;
+  } on PlatformException {
+    return false;
   }
 }
 

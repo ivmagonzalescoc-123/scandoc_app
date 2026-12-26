@@ -79,7 +79,7 @@ void main() {
   testWidgets('leaves out unselected and damaged files', (tester) async {
     final result = await open(tester, [2, 0, 1]);
     expect(find.textContaining('could not be read as a PDF'), findsOneWidget);
-    await tester.tap(find.text('Select none').first);
+    await tester.tap(find.text('Unselect all').first);
     await tester.pump();
     await tester.tap(find.text('Add 1 page'));
     await tester.pumpAndSettle();

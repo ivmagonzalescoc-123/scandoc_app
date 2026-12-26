@@ -7,6 +7,13 @@ import 'package:scandoc/models.dart';
 import 'package:scandoc/services/edge_detector.dart';
 import 'package:scandoc/services/image_ops.dart';
 
+/// The pixels of [image], as the phone gives them.
+Pixels pixels(img.Image image) => (
+      rgba: ByteData.sublistView(image.convert(numChannels: 4).toUint8List()),
+      width: image.width,
+      height: image.height,
+    );
+
 /// Draws a "photo": a sheet with lines of text on a table, with noise and a
 /// shadow falling across it.
 img.Image photo(List<double> c, {int w = 900, int h = 1200, List<int> table = const [120, 85, 60], int paper = 225}) {
@@ -110,7 +117,7 @@ void main() {
   });
 
   test('both sides of a card go on one A4 page at their real size', () {
-    Uint8List card(int r, int b) => img.encodePng(img.Image(width: 860, height: 540)..clear(img.ColorRgb8(r, 0, b)));
+    Pixels card(int r, int b) => pixels(img.Image(width: 860, height: 540)..clear(img.ColorRgb8(r, 0, b)));
     final page = img.decodeJpg(composeCard([card(255, 0), card(0, 255)]))!;
     expect(page.width / page.height, closeTo(210 / 297, 0.001));
     final middle = [for (var y = 0; y < page.height; y++) page.getPixel(page.width ~/ 2, y)];
@@ -120,11 +127,10 @@ void main() {
     expect(page.getPixel(page.width ~/ 2, page.height - 5).luminance, greaterThan(250));
   });
 
-  test('signing keeps a large page as sharp as it was', () {
-    final page = img.encodePng(img.Image(width: 3000, height: 40));
-    const signed = PageEdits(marks: [Mark(type: MarkType.text, color: 0xFF000000, size: 0.02, text: 'x')]);
-    expect(renderEdits(page, signed).width, 3000);
-    expect(renderEdits(page, signed.withFilter(PageFilter.grayscale)).width, maxEditedSide);
+  test('see-through pictures get white behind them', () {
+    final clear = (rgba: ByteData(20 * 30 * 4), width: 20, height: 30);
+    final out = img.decodeJpg(renderEdits(clear, const PageEdits(sharpness: 10)).bytes)!;
+    expect([out.getPixel(3, 3).r, out.getPixel(10, 20).b], everyElement(greaterThan(250)));
   });
 
   test('a book is cut at its fold, or in the middle without a clear one', () {
@@ -158,10 +164,10 @@ void main() {
     final out = applyEdits(page, const PageEdits(brightness: 50));
     expect((out.width, out.height), (maxEditedSide, maxEditedSide ~/ 2));
     expect(out.getPixel(5, 5).r, 160);
-    final original = img.encodeJpg(photo(sheets['straight']!));
-    final previews = renderFilterPreviews(original, const PageEdits());
+    final scan = photo(sheets['straight']!);
+    final previews = renderFilterPreviews(pixels(scan), const PageEdits(), maxSide: 220);
     expect(previews.keys, PageFilter.values);
-    final r = renderEdits(original, const PageEdits(contrast: 20));
+    final r = renderEdits(pixels(scan), const PageEdits(contrast: 20));
     expect((r.width, r.height), (900, 1200));
   });
 }

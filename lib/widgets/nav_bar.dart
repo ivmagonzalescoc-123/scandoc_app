@@ -17,6 +17,12 @@ class NotchedNavBar extends StatelessWidget {
   final int index;
   final ValueChanged<int> onSelected;
 
+  /// Without the phone's own buttons below it.
+  static const height = _overhang + _barHeight;
+
+  static Color colorOf(BuildContext context) =>
+      Theme.of(context).brightness == Brightness.dark ? const Color(0xFF172B5E) : Brand.navy;
+
   static const _barHeight = 68.0;
   static const _circle = 26.0;
 
@@ -31,13 +37,13 @@ class NotchedNavBar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final dark = Theme.of(context).brightness == Brightness.dark;
-    final color = dark ? const Color(0xFF172B5E) : Brand.navy;
+    final color = colorOf(context);
     final inset = MediaQuery.paddingOf(context).bottom;
     return RepaintBoundary(
       child: MediaQuery.withClampedTextScaling(
         maxScaleFactor: 1.5,
         child: SizedBox(
-          height: _overhang + _barHeight + inset,
+          height: height + inset,
           child: LayoutBuilder(
             builder: (context, box) {
               // On a wide screen the tabs stay together in the middle.

@@ -16,6 +16,7 @@ import '../state/documents_store.dart';
 import '../state/membership_store.dart';
 import 'common.dart';
 import 'document_lock_dialogs.dart';
+import 'folders.dart';
 import 'glass.dart';
 import 'paper_preview.dart';
 
@@ -29,23 +30,36 @@ void _snack(BuildContext context, String text) =>
 /// Free exports have a watermark, unless an ad was watched for this document.
 bool hasWatermark(MembershipStore membership, ScanDocument doc) => !membership.hasFullAccess && !doc.watermarkRemoved;
 
-/// With [password], the PDF only opens with it. A locked document gives its PDFs
-/// its own.
-Future<void> exportPdf(BuildContext context, ScanDocument doc, {required bool share, String? password}) async {
-  final store = context.read<DocumentsStore>(), storage = store.storage;
-  final membership = context.read<MembershipStore>();
+/// Makes a PDF by the rules of someone's plan. With [password], it only opens
+/// with that. A locked document gives its PDFs its own.
+Future<File> buildPdf(
+  DocumentsStore store,
+  MembershipStore membership,
+  ScanDocument doc,
+  void Function(String label) say, {
+  String? password,
+  bool another = false,
+}) {
   final watermark = hasWatermark(membership, doc);
   if (!watermark && !doc.watermarkRemoved) membership.notePremiumUse();
+  return createPdf(
+    doc,
+    store.storage,
+    watermark: watermark,
+    password: password ?? store.passwordOf(doc.id),
+    another: another,
+    onPages: reading(say, then: 'Building PDF…'),
+  );
+}
+
+Future<void> exportPdf(BuildContext context, ScanDocument doc, {required bool share, String? password}) async {
+  final store = context.read<DocumentsStore>(), membership = context.read<MembershipStore>();
   try {
-    final file = await withSteps(context, 'Building PDF…', (say) {
-      return createPdf(
-        doc,
-        storage,
-        watermark: watermark,
-        password: password ?? store.passwordOf(doc.id),
-        onPages: _reading(say, then: 'Building PDF…'),
-      );
-    });
+    final file = await withSteps(
+      context,
+      'Building PDF…',
+      (say) => buildPdf(store, membership, doc, say, password: password),
+    );
     if (context.mounted) await _deliver(context, doc, file, ExportFormat.pdf, share: share);
   } catch (e) {
     if (context.mounted) showMessage(context, 'Could not export PDF', '$e');
@@ -74,7 +88,19 @@ typedef _LockedPdf = ({String password, bool share});
 
 /// The watermark and page numbers of this document. [page] is the one to show.
 Future<void> editStamps(BuildContext context, ScanDocument doc, {int page = 0}) =>
-    openPage(context, StampScreen(docId: doc.id, page: page));
+    openPage(context, StampScreen(docIds: [doc.id], page: page));
+
+/// Opens the phone's print window with all pages of these documents.
+Future<void> printPages(BuildContext context, List<ScanDocument> docs) async {
+  final storage = context.read<DocumentsStore>().storage, membership = context.read<MembershipStore>();
+  final parts = [for (final doc in docs) (doc: doc, watermark: hasWatermark(membership, doc))];
+  if (parts.any((part) => !part.watermark && !part.doc.watermarkRemoved)) membership.notePremiumUse();
+  try {
+    await withProgress(context, 'Getting the pages ready…', () => printDocuments(parts, storage));
+  } catch (e) {
+    if (context.mounted) showMessage(context, 'Could not print', '$e');
+  }
+}
 
 /// For Premium, or after an ad for this document.
 Future<void> translateDocument(BuildContext context, ScanDocument doc, {int page = 0}) async {
@@ -95,7 +121,7 @@ Future<void> translateDocument(BuildContext context, ScanDocument doc, {int page
 }
 
 /// Tells which page is being read. That is the slow part, and only needed once.
-OnPages _reading(void Function(String label) say, {required String then}) => (done, total) {
+OnPages reading(void Function(String label) say, {required String then}) => (done, total) {
       say(done < total && total > 1 ? 'Reading the text of page ${done + 1} of $total…' : then);
     };
 
@@ -107,7 +133,7 @@ Future<void> _deliver(
   required bool share,
 }) async {
   if (share) {
-    await shareFile(doc, file, format);
+    await shareFiles([file], format.mimeType, title: doc.name);
   } else if (await withProgress(context, 'Saving…', () => saveFile(doc, file, format)) && context.mounted) {
     _snack(context, 'Saved ${format.fileName(doc)}');
   }
@@ -118,7 +144,7 @@ Future<void> exportToOffice(BuildContext context, ScanDocument doc) =>
     requirePremium(context, 'Exporting to Word and PowerPoint', () => _chooseOffice(context, doc));
 
 Future<void> _chooseOffice(BuildContext context, ScanDocument doc) async {
-  if (!await confirmUnprotected(context, doc) || !context.mounted) return;
+  if (!await confirmUnprotected(context, [doc]) || !context.mounted) return;
   final choice = await showGlassSheet<(ExportFormat, bool)>(
     context,
     title: 'Word or PowerPoint',
@@ -145,7 +171,7 @@ Future<void> _chooseOffice(BuildContext context, ScanDocument doc) async {
     final file = await withSteps(
       context,
       label,
-      (say) => createOffice(doc, storage, format, onPages: _reading(say, then: label)),
+      (say) => createOffice(doc, storage, format, onPages: reading(say, then: label)),
     );
     if (!context.mounted) return;
     if (file == null) {
@@ -159,31 +185,39 @@ Future<void> _chooseOffice(BuildContext context, ScanDocument doc) async {
 
 /// Saves [pages], or the whole document, to the phone's photo gallery.
 Future<void> downloadImages(BuildContext context, ScanDocument doc, [List<ScanPage>? pages]) async {
-  if (!await confirmUnprotected(context, doc) || !context.mounted) return;
+  if (!await confirmUnprotected(context, [doc]) || !context.mounted) return;
   final chosen = pages ?? doc.pages;
   final storage = context.read<DocumentsStore>().storage;
   try {
-    final saved = await withProgress(
+    if (!await askToSave(context) || !context.mounted) return;
+    await withProgress(
       context,
       'Saving ${countPages(chosen.length)} as ${chosen.length == 1 ? 'a picture' : 'pictures'}…',
       () => saveImages(doc, chosen, storage),
     );
-    if (!context.mounted) return;
-    if (saved) {
-      _snack(context, chosen.length == 1 ? 'Picture saved to your gallery' : '${chosen.length} pictures saved to your gallery');
-    } else {
-      showMessage(context, 'Photo access needed', 'Allow ScanDoc to add photos in your phone’s Settings, then try again.');
-    }
+    if (context.mounted) _snack(context, '${countPictures(chosen.length)} saved to your gallery');
   } catch (e) {
     if (context.mounted) showMessage(context, 'Could not save the pictures', '$e');
   }
 }
 
+String countPictures(int n) => n == 1 ? 'Picture' : '$n pictures';
+
+/// Whether pictures and downloads may be saved. Says how to allow it if not.
+Future<bool> askToSave(BuildContext context) async {
+  final may = await maySave();
+  if (!may && context.mounted) {
+    showMessage(context, 'Storage access needed', 'Allow ScanDoc to use the storage in your phone’s Settings, then try again.');
+  }
+  return may;
+}
+
 Future<void> sharePictures(BuildContext context, ScanDocument doc) async {
-  if (!await confirmUnprotected(context, doc) || !context.mounted) return;
+  if (!await confirmUnprotected(context, [doc]) || !context.mounted) return;
   final storage = context.read<DocumentsStore>().storage;
   try {
-    await withProgress(context, 'Preparing pictures…', () => shareImages(doc, storage));
+    final files = await withProgress(context, 'Preparing pictures…', () => createImages([doc], storage));
+    await shareFiles(files, 'image/jpeg', title: doc.name);
   } catch (e) {
     if (context.mounted) showMessage(context, 'Could not share pictures', '$e');
   }
@@ -195,7 +229,7 @@ Future<void> showDocumentText(BuildContext context, ScanDocument doc) async {
     final text = await withSteps(
       context,
       'Reading text…',
-      (say) => documentText(doc, storage, onPages: _reading(say, then: 'Reading text…')),
+      (say) => documentText(doc, storage, onPages: reading(say, then: 'Reading text…')),
     );
     if (!context.mounted) return;
     if (text.isEmpty) return showMessage(context, 'No text found', 'ScanDoc could not read any text on these pages.');
@@ -224,18 +258,40 @@ Future<void> renameDocument(BuildContext context, ScanDocument doc) async {
   if (name != null) await store.rename(doc.id, name);
 }
 
-/// Asks first. Returns whether the document was deleted.
-Future<bool> deleteDocument(BuildContext context, ScanDocument doc) async {
-  final store = context.read<DocumentsStore>();
+/// Asks first, and puts the documents in the trash. Returns whether it did.
+Future<bool> deleteDocuments(BuildContext context, List<ScanDocument> docs) async {
+  final store = context.read<DocumentsStore>(), messenger = ScaffoldMessenger.of(context);
+  final one = docs.length == 1;
   final ok = await confirm(
     context,
-    title: 'Delete document?',
-    body: '"${doc.name}" will be removed from this device.',
+    title: one ? 'Delete document?' : 'Delete ${docs.length} documents?',
+    body: '${nameDocuments(docs)} will go to the trash. You can put ${one ? 'it' : 'them'} back for '
+        '${DocumentsStore.trashDays} days.',
     action: 'Delete',
     destructive: true,
   );
-  if (ok) await store.deleteDocument(doc.id);
-  return ok;
+  if (!ok) return false;
+  final ids = {for (final doc in docs) doc.id};
+  await store.moveToTrash(ids);
+  showUndo(
+    messenger,
+    one ? 'Moved to the trash' : '${docs.length} documents moved to the trash',
+    () => store.restore(ids),
+  );
+  return true;
+}
+
+String countDocuments(int n) => '$n ${n == 1 ? 'document' : 'documents'}';
+
+/// Names a few documents, and counts the others.
+String nameDocuments(List<ScanDocument> docs) {
+  const most = 3;
+  final others = docs.length <= most ? 0 : docs.length - most + 1;
+  final names = [
+    for (final doc in docs.take(docs.length - others)) '“${doc.name}”',
+    if (others > 0) '$others others',
+  ];
+  return names.length == 1 ? names.single : '${names.sublist(0, names.length - 1).join(', ')} and ${names.last}';
 }
 
 /// Offers the two ways to get this document without the watermark.
@@ -390,7 +446,8 @@ Future<bool> _watchAdOrUpgrade(BuildContext context, {required String title, req
 /// Everything that can be done with a document in the list. What needs the pages
 /// of a locked one asks for its password first.
 Future<void> showDocumentMenu(BuildContext context, ScanDocument doc) async {
-  Future<void> delete(BuildContext context, ScanDocument doc) => deleteDocument(context, doc);
+  Future<void> delete(BuildContext context, ScanDocument doc) => deleteDocuments(context, [doc]);
+  Future<void> move(BuildContext context, ScanDocument doc) => moveDocuments(context, [doc]);
   final hasPages = doc.pageCount > 0, locked = doc.lock != null;
   final error = Theme.of(context).colorScheme.error;
   final action = await showGlassSheet<Future<void> Function(BuildContext, ScanDocument)>(
@@ -407,6 +464,11 @@ Future<void> showDocumentMenu(BuildContext context, ScanDocument doc) async {
           leading: const Icon(Icons.ios_share),
           title: const Text('Share PDF'),
           onTap: () => Navigator.pop(sheet, (BuildContext c, ScanDocument d) => exportPdf(c, d, share: true)),
+        ),
+        ListTile(
+          leading: const Icon(Icons.print_outlined),
+          title: const Text('Print'),
+          onTap: () => Navigator.pop(sheet, (BuildContext c, ScanDocument d) => printPages(c, [d])),
         ),
         if (!locked)
           ListTile(
@@ -482,6 +544,12 @@ Future<void> showDocumentMenu(BuildContext context, ScanDocument doc) async {
         onTap: () => Navigator.pop(sheet, renameDocument),
       ),
       ListTile(
+        leading: const Icon(Icons.drive_file_move_outlined),
+        title: const Text('Move to a folder'),
+        subtitle: doc.folder == null ? null : Text('Now in “${doc.folder}”'),
+        onTap: () => Navigator.pop(sheet, move),
+      ),
+      ListTile(
         leading: Icon(Icons.delete_outline, color: error),
         title: Text('Delete', style: TextStyle(color: error)),
         onTap: () => Navigator.pop(sheet, delete),
@@ -489,6 +557,6 @@ Future<void> showDocumentMenu(BuildContext context, ScanDocument doc) async {
     ],
   );
   if (action == null || !context.mounted) return;
-  if (action == renameDocument || action == delete) return action(context, doc);
+  if (action == renameDocument || action == move || action == delete) return action(context, doc);
   await withDocument(context, doc, (doc) => action(context, doc));
 }

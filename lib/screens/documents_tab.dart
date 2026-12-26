@@ -16,6 +16,8 @@ import '../theme.dart';
 import '../widgets/common.dart';
 import '../widgets/document_actions.dart';
 import '../widgets/document_lock_dialogs.dart';
+import '../widgets/document_selection.dart';
+import '../widgets/folders.dart';
 import '../widgets/glass.dart';
 import '../widgets/home_clip.dart';
 import '../widgets/news.dart';
@@ -24,6 +26,7 @@ import '../widgets/wordmark.dart';
 import 'document_screen.dart';
 import 'id_photo_screen.dart';
 import 'page_editor_screen.dart';
+import 'trash_screen.dart';
 
 /// Runs the scanner and reports problems. Returns image paths, or [] if cancelled.
 Future<List<String>> runScanner(BuildContext context, ScanMode mode, {bool enhance = true}) async {
@@ -61,7 +64,9 @@ enum CaptureMode {
 }
 
 class DocumentsTab extends StatefulWidget {
-  const DocumentsTab({super.key});
+  const DocumentsTab({super.key, required this.selection});
+
+  final DocumentSelection selection;
 
   @override
   State<DocumentsTab> createState() => _DocumentsTabState();
@@ -69,6 +74,12 @@ class DocumentsTab extends StatefulWidget {
 
 class _DocumentsTabState extends State<DocumentsTab> {
   bool _busy = false;
+
+  /// The folder that was chosen last. It can be gone by now.
+  String? _chosen;
+
+  /// The folder that is open, or null for all documents.
+  String? _folderIn(DocumentsStore store) => store.folders.contains(_chosen) ? _chosen : null;
 
   Future<void> _scan(ScanMode mode) => _capture(
         () => runScanner(context, mode),
@@ -136,7 +147,7 @@ class _DocumentsTabState extends State<DocumentsTab> {
       );
       if (id == null || !mounted) return;
       final doc = context.read<DocumentsStore>().byId(id);
-      if (doc != null) _open(doc);
+      if (doc != null) _openNew(doc);
     } catch (e) {
       if (mounted) showMessage(context, 'Could not open the photo', '$e');
     }
@@ -262,7 +273,7 @@ class _DocumentsTabState extends State<DocumentsTab> {
           ? await save(store, images, (_) {})
           : await withPages(context, 'Saving', images.length, (progress) => save(store, images, progress));
       await cleanScannerCache();
-      if (mounted) _open(doc, edit: true);
+      if (mounted) _openNew(doc, edit: true);
     } catch (e) {
       if (mounted) showMessage(context, 'Could not save scan', '$e');
     } finally {
@@ -281,7 +292,7 @@ class _DocumentsTabState extends State<DocumentsTab> {
         await store.autoCrop(doc.id, [for (final p in doc.pages) p.id]);
         return doc;
       });
-      if (mounted) _open(doc, edit: true);
+      if (mounted) _openNew(doc, edit: true);
     } catch (e) {
       if (mounted) showMessage(context, 'Could not import photos', '$e');
     }
@@ -297,7 +308,7 @@ class _DocumentsTabState extends State<DocumentsTab> {
         'Importing the PDF…',
         () => store.createFromPdf(renderPdf(picked.single.bytes)),
       );
-      if (mounted) _open(doc);
+      if (mounted) _openNew(doc);
     } catch (_) {
       if (mounted) {
         showMessage(context, 'Could not import PDF',
@@ -305,6 +316,19 @@ class _DocumentsTabState extends State<DocumentsTab> {
       }
     }
   }
+
+  /// Opens a document that was just made. It goes in the folder that is open.
+  Future<void> _openNew(ScanDocument doc, {bool edit = false}) async {
+    final store = context.read<DocumentsStore>();
+    if (_folderIn(store) case final folder?) await store.moveToFolder({doc.id}, folder);
+    if (mounted) await _open(doc, edit: edit);
+  }
+
+  void _openTrash() => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const TrashScreen()));
+
+  Future<void> _changeFolder(String folder) => changeFolder(context, folder, (now) {
+        if (mounted) setState(() => _chosen = now);
+      });
 
   /// Opens a document, with the page editor on top for pages just added.
   Future<void> _open(ScanDocument doc, {bool edit = false}) => withDocument(context, doc, (doc) async {
@@ -315,7 +339,10 @@ class _DocumentsTabState extends State<DocumentsTab> {
 
   @override
   Widget build(BuildContext context) {
-    final docs = context.watch<DocumentsStore>().documents;
+    final store = context.watch<DocumentsStore>();
+    final folder = _folderIn(store);
+    final docs = [for (final doc in store.documents) if (folder == null || doc.folder == folder) doc];
+    final trash = store.trash;
     final membership = context.watch<MembershipStore>();
 
     return SafeArea(
@@ -323,7 +350,7 @@ class _DocumentsTabState extends State<DocumentsTab> {
       child: CustomScrollView(
         slivers: [
           SliverPadding(
-            padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
+            padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
             sliver: SliverList.list(
               children: [
                 Row(
@@ -402,58 +429,138 @@ class _DocumentsTabState extends State<DocumentsTab> {
                       ],
                     ),
                   ),
-                const SizedBox(height: 28),
-                if (docs.isNotEmpty) const SectionTitle('Recent documents'),
               ],
             ),
           ),
-          if (docs.isEmpty)
-            const SliverFillRemaining(hasScrollBody: false, child: _EmptyState())
-          else
+          if (store.folders.isNotEmpty)
             SliverPadding(
-              padding: EdgeInsets.fromLTRB(16, 0, 16, 24 + MediaQuery.paddingOf(context).bottom),
-              sliver: SliverList.separated(
-                itemCount: docs.length,
-                separatorBuilder: (_, _) => const SizedBox(height: 8),
-                itemBuilder: (context, i) {
-                  final doc = docs[i];
-                  return Card(
-                    child: ListTile(
-                      contentPadding: const EdgeInsets.fromLTRB(14, 6, 4, 6),
-                      leading: SizedBox(
-                        width: 46,
-                        height: 60,
-                        child: Center(
-                          child: doc.lock != null
-                              ? const _LockedPage()
-                              : doc.pages.isEmpty
-                                  ? const Icon(Icons.description_outlined)
-                                  : PaperPreview.of(doc, 0, width: 44, maxHeight: 58),
-                        ),
-                      ),
-                      title: Text(
-                        doc.name,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(fontWeight: FontWeight.w600),
-                      ),
-                      subtitle: Text(
-                        '${countPages(doc.pageCount)}, '
-                        '${MaterialLocalizations.of(context).formatShortDate(doc.updatedAt)}',
-                      ),
-                      trailing: IconButton(
-                        onPressed: () => showDocumentMenu(context, doc),
-                        icon: const Icon(Icons.more_vert),
-                        tooltip: 'Download, share and more',
-                      ),
-                      onTap: () => _open(doc),
-                      onLongPress: () => showDocumentMenu(context, doc),
-                    ),
-                  );
-                },
+              padding: const EdgeInsets.only(top: 16),
+              sliver: SliverToBoxAdapter(
+                child: ValueListenableBuilder(
+                  valueListenable: widget.selection,
+                  // Not while selecting: some of the selected ones would be out of sight.
+                  builder: (_, selected, row) => IgnorePointer(
+                    ignoring: selected != null,
+                    child: Opacity(opacity: selected == null ? 1 : 0.4, child: row),
+                  ),
+                  child: FolderRow(folder: folder, onChanged: (name) => setState(() => _chosen = name)),
+                ),
               ),
             ),
+          if (docs.isEmpty)
+            SliverFillRemaining(hasScrollBody: false, child: _EmptyState(onTrash: trash.isEmpty ? null : _openTrash))
+          else ...[
+            ValueListenableBuilder(
+              valueListenable: widget.selection,
+              builder: (_, selected, _) => _listTitle(docs, folder, selecting: selected != null, trash: trash.length),
+            ),
+            ValueListenableBuilder(
+              valueListenable: widget.selection,
+              builder: (_, selected, _) => SliverPadding(
+                padding: EdgeInsets.fromLTRB(16, 0, 16, 24 + MediaQuery.paddingOf(context).bottom),
+                sliver: SliverList.separated(
+                  itemCount: docs.length,
+                  separatorBuilder: (_, _) => const SizedBox(height: 8),
+                  itemBuilder: (_, i) => _document(docs[i], selected?.contains(docs[i].id), showFolder: folder == null),
+                ),
+              ),
+            ),
+          ],
         ],
+      ),
+    );
+  }
+
+  /// The title of the list. While selecting, a bar that stays on the screen is
+  /// in its place, and just as high, so that nothing moves away from the finger.
+  Widget _listTitle(List<ScanDocument> docs, String? folder, {required bool selecting, required int trash}) {
+    if (selecting) {
+      return PinnedHeaderSliver(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+          child: SelectionBar(selection: widget.selection, docs: docs),
+        ),
+      );
+    }
+    return SliverPadding(
+      padding: const EdgeInsets.fromLTRB(16, 12, 8, 8),
+      sliver: SliverToBoxAdapter(
+        child: Row(
+          children: [
+            Expanded(
+              child: Text(
+                folder ?? 'Recent documents',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: Theme.of(context).textTheme.titleMedium,
+              ),
+            ),
+            if (trash > 0)
+              IconButton(
+                onPressed: _openTrash,
+                icon: const Icon(Icons.delete_outline),
+                tooltip: 'Trash, ${countDocuments(trash)}',
+              ),
+            TextButton(onPressed: () => widget.selection.value = {}, child: const Text('Select')),
+            if (folder != null)
+              IconButton(
+                onPressed: () => _changeFolder(folder),
+                icon: const Icon(Icons.more_vert),
+                tooltip: 'Rename or remove the folder',
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  /// One document in the list. [on] is null while nobody is selecting.
+  Widget _document(ScanDocument doc, bool? on, {required bool showFolder}) {
+    final scheme = Theme.of(context).colorScheme;
+    void toggle() => widget.selection.toggle(doc.id);
+    return Card(
+      color: on ?? false ? Color.alphaBlend(scheme.primary.withValues(alpha: 0.16), GlassStyle.of(context).fill) : null,
+      shape: on ?? false
+          ? RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(20),
+              side: BorderSide(color: scheme.primary, width: 1.5),
+            )
+          : null,
+      child: ListTile(
+        contentPadding: const EdgeInsets.fromLTRB(14, 6, 4, 6),
+        selected: on ?? false,
+        selectedColor: scheme.onSurface,
+        leading: DocumentPicture(doc),
+        title: Text(
+          doc.name,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: const TextStyle(fontWeight: FontWeight.w600),
+        ),
+        subtitle: Text(
+          [
+            if (showFolder) ?doc.folder,
+            '${countPages(doc.pageCount)}, ${MaterialLocalizations.of(context).formatShortDate(doc.updatedAt)}',
+          ].join(' · '),
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: TextStyle(color: scheme.onSurfaceVariant),
+        ),
+        trailing: on == null
+            ? IconButton(
+                onPressed: () => showDocumentMenu(context, doc),
+                icon: const Icon(Icons.more_vert),
+                tooltip: 'Download, share and more',
+              )
+            : Padding(
+                padding: const EdgeInsets.all(12),
+                child: Icon(
+                  on ? Icons.check_circle : Icons.radio_button_unchecked,
+                  color: on ? scheme.primary : scheme.outline,
+                ),
+              ),
+        onTap: on == null ? () => _open(doc) : toggle,
+        onLongPress: toggle,
       ),
     );
   }
@@ -581,27 +688,6 @@ class _BedButton extends StatelessWidget {
   }
 }
 
-/// Stands for the first page of a document with a password.
-class _LockedPage extends StatelessWidget {
-  const _LockedPage();
-
-  @override
-  Widget build(BuildContext context) {
-    final color = Theme.of(context).colorScheme.primary;
-    return Container(
-      width: 42,
-      height: 56,
-      alignment: Alignment.center,
-      decoration: BoxDecoration(
-        color: color.withValues(alpha: 0.1),
-        borderRadius: BorderRadius.circular(4),
-        border: Border.all(color: color.withValues(alpha: 0.35)),
-      ),
-      child: Icon(Icons.lock, size: 20, color: color, semanticLabel: 'Locked with a password'),
-    );
-  }
-}
-
 /// A small page with one or both sides of a card on it.
 class _CardPage extends StatelessWidget {
   const _CardPage({required this.both});
@@ -683,7 +769,10 @@ class _ModeButton extends StatelessWidget {
 }
 
 class _EmptyState extends StatelessWidget {
-  const _EmptyState();
+  const _EmptyState({this.onTrash});
+
+  /// Null while the trash is empty too.
+  final VoidCallback? onTrash;
 
   @override
   Widget build(BuildContext context) {
@@ -702,6 +791,14 @@ class _EmptyState extends StatelessWidget {
             textAlign: TextAlign.center,
             style: TextStyle(color: muted),
           ),
+          if (onTrash != null) ...[
+            const SizedBox(height: 8),
+            TextButton.icon(
+              onPressed: onTrash,
+              icon: const Icon(Icons.delete_outline, size: 20),
+              label: const Text('Open the trash'),
+            ),
+          ],
         ],
       ),
     );

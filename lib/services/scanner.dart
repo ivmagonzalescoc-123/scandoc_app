@@ -8,6 +8,8 @@ import 'package:file_picker/file_picker.dart';
 import 'package:image/image.dart' as img;
 import 'package:printing/printing.dart';
 
+import 'storage.dart';
+
 enum ScanMode { single, batch }
 
 /// Most pages one batch scan may return, unless this was turned off in Settings.
@@ -74,25 +76,17 @@ Future<Uint8List?> pickBanner() async {
 
 /// Makes a picture at most 1200 pixels wide and high, and small to download.
 Future<Uint8List> bannerPicture(Uint8List picture) async {
-  const longest = 1200, maxBytes = 500 * 1024;
-  final codec = await ui.instantiateImageCodec(picture);
-  final source = (await codec.getNextFrame()).image;
-  final scale = math.min(1.0, longest / math.max(source.width, source.height));
-  final width = math.max(1, (source.width * scale).round()), height = math.max(1, (source.height * scale).round());
+  const maxBytes = 500 * 1024;
+  final source = await openImage(picture, longest: 1200);
+  final (width, height) = (source.width, source.height);
   final recorder = ui.PictureRecorder();
   ui.Canvas(recorder)
     ..drawColor(const ui.Color(0xFFFFFFFF), ui.BlendMode.src)
-    ..drawImageRect(
-      source,
-      ui.Rect.fromLTWH(0, 0, source.width.toDouble(), source.height.toDouble()),
-      ui.Rect.fromLTWH(0, 0, width.toDouble(), height.toDouble()),
-      ui.Paint()..filterQuality = ui.FilterQuality.medium,
-    );
+    ..drawImage(source, ui.Offset.zero, ui.Paint());
   final small = await recorder.endRecording().toImage(width, height);
   final pixels = (await small.toByteData())!;
   source.dispose();
   small.dispose();
-  codec.dispose();
   final image = img.Image.fromBytes(width: width, height: height, bytes: pixels.buffer, numChannels: 4);
   for (final quality in const [88, 75, 60]) {
     final jpeg = img.encodeJpg(image, quality: quality);
@@ -103,9 +97,7 @@ Future<Uint8List> bannerPicture(Uint8List picture) async {
 
 /// Cuts out the middle of a photo as a [size] pixel square.
 Future<Uint8List> squarePhoto(Uint8List photo, {int size = 256}) async {
-  // The phone's own decoder also reads HEIC and turns sideways photos upright.
-  final codec = await ui.instantiateImageCodec(photo);
-  final source = (await codec.getNextFrame()).image;
+  final source = await openImage(photo, longest: size * 6);
   final side = math.min(source.width, source.height).toDouble();
   final recorder = ui.PictureRecorder();
   ui.Canvas(recorder)
@@ -120,7 +112,6 @@ Future<Uint8List> squarePhoto(Uint8List photo, {int size = 256}) async {
   final pixels = (await small.toByteData())!;
   source.dispose();
   small.dispose();
-  codec.dispose();
   return img.encodeJpg(
     img.Image.fromBytes(width: size, height: size, bytes: pixels.buffer, numChannels: 4),
     quality: 85,

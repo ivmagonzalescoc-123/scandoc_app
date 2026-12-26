@@ -101,7 +101,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('Filter'));
     await tester.pumpAndSettle();
-    expect(find.descendant(of: find.byType(ListTile), matching: find.byIcon(Icons.lock)), findsNWidgets(4));
+    expect(find.descendant(of: find.byType(BottomSheet), matching: find.byIcon(Icons.lock)), findsNWidgets(4));
     await tester.tap(find.text('Vivid'));
     await tester.pumpAndSettle();
     expect(find.text('Premium feature'), findsOneWidget);

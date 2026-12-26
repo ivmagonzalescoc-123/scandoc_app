@@ -1,7 +1,8 @@
 import 'dart:math' as math;
-import 'dart:typed_data';
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 
 import '../models.dart';
@@ -16,6 +17,12 @@ enum _Tool { move, pen, highlight }
 
 const _markers = [0xFFFFF176, 0xFFB9F6CA, 0xFFFFC1E3, 0xFFB3E5FC];
 const _markerNames = ['Yellow', 'Green', 'Pink', 'Blue'];
+
+/// Fingers that only pinch turn a little too. A mark goes along after this.
+const _slackAngle = 5 * math.pi / 180;
+
+/// This close to upright or sideways, a mark becomes exactly that.
+const _snapAngle = 3 * math.pi / 180;
 
 /// Draw, highlight, type and sign on a page. Pops with its marks, or null if
 /// cancelled.
@@ -52,7 +59,15 @@ class _MarkupScreenState extends State<MarkupScreen> {
   // then often outside a small text.
   Offset? _down;
   Offset? _last;
-  double _startSize = 0;
+  double _startSize = 0, _startTilt = 0;
+
+  // How far two fingers turned before the mark went along, once it does.
+  double? _slack;
+
+  // The fingers on the page, and whether Undo already has the marks from
+  // before them: it takes back all they did at once.
+  final Set<int> _touching = {};
+  bool _remembered = false;
 
   @override
   void initState() {
@@ -106,18 +121,18 @@ class _MarkupScreenState extends State<MarkupScreen> {
 
   int? _markAt(Offset at, Size box) {
     for (var i = _marks.length - 1; i >= 0; i--) {
-      if (_marks[i].isPlaced && _bounds(_marks[i], box).inflate(14).contains(at)) return i;
+      if (_marks[i].isPlaced && _isOn(_marks[i], at, box)) return i;
     }
     return null;
   }
 
-  static Rect _bounds(Mark mark, Size box) {
+  static bool _isOn(Mark mark, Offset at, Size box) {
     final size = placedSize(mark, box);
-    return Rect.fromCenter(
-      center: Offset(mark.x * box.width, mark.y * box.height),
-      width: mark.turns.isOdd ? size.height : size.width,
-      height: mark.turns.isOdd ? size.width : size.height,
-    );
+    final from = at - Offset(mark.x * box.width, mark.y * box.height);
+    // Seen from the mark itself, which may be turned.
+    final cos = math.cos(mark.angle), sin = math.sin(mark.angle);
+    return (from.dx * cos + from.dy * sin).abs() < size.width / 2 + 14 &&
+        (from.dy * cos - from.dx * sin).abs() < size.height / 2 + 14;
   }
 
   void _place(Mark mark) => setState(() {
@@ -131,29 +146,58 @@ class _MarkupScreenState extends State<MarkupScreen> {
     final down = _down;
     _down = null;
     // Adding or lifting a finger halfway goes on with the same mark.
-    final same = down == null || (d.pointerCount > 1 && _selected != null);
-    if (!same) setState(() => _selected = _markAt(down, box));
+    final two = d.pointerCount > 1;
+    final same = down == null || (two && _selected != null);
+    // Two fingers are often beside a small signature, with it in the middle.
+    if (!same) setState(() => _selected = _markAt(down, box) ?? (two ? _markAt(d.localFocalPoint, box) : null));
     if (_selected == null) return;
-    _remember();
-    _last = same ? d.localFocalPoint : down;
+    _last = same || two ? d.localFocalPoint : down;
     _startSize = _marks[_selected!].size;
+    _startTilt = _marks[_selected!].tilt;
+    _slack = null;
   }
 
   void _move(ScaleUpdateDetails d, Size box) {
     final i = _selected, last = _last;
     if (i == null || last == null) return;
-    final mark = _marks[i], by = d.localFocalPoint - last;
+    final mark = _marks[i], by = d.localFocalPoint - last, two = d.pointerCount > 1;
+    final size = two ? _limit(mark, _startSize * d.scale) : mark.size;
+    final (tilt, straight) = two ? _turned(d.rotation) : (mark.tilt, false);
+    if (by == Offset.zero && size == mark.size && tilt == mark.tilt) return;
+    if (straight && tilt != mark.tilt) HapticFeedback.selectionClick();
     setState(() {
+      if (!_remembered) _remember();
+      _remembered = true;
       _last = d.localFocalPoint;
       _change(
         i,
         mark.copyWith(
           x: (mark.x + by.dx / box.width).clamp(0.0, 1.0),
           y: (mark.y + by.dy / box.height).clamp(0.0, 1.0),
-          size: d.pointerCount > 1 ? _limit(mark, _startSize * d.scale) : null,
+          size: size,
+          tilt: tilt,
         ),
       );
     });
+  }
+
+  /// The tilt after two fingers turned by [rotation], and whether it was made
+  /// straight.
+  (double, bool) _turned(double rotation) {
+    const quarter = math.pi / 2;
+    // From -180 to 180 degrees: Flutter's own number can be a whole turn off.
+    final by = (rotation + 2 * quarter) % (4 * quarter) - 2 * quarter;
+    if (_slack == null && by.abs() > _slackAngle) _slack = _slackAngle * by.sign;
+    if (_slack == null) return (_startTilt, false);
+    final tilt = (_startTilt + by - _slack!) % (4 * quarter);
+    final nearest = (tilt / quarter).round();
+    return (tilt - nearest * quarter).abs() < _snapAngle ? (nearest % 4 * quarter, true) : (tilt, false);
+  }
+
+  void _lift(PointerEvent e) {
+    _touching.remove(e.pointer);
+    _down = null;
+    if (e.pointer == _finger) _finishLine();
   }
 
   double _limit(Mark mark, double size) =>
@@ -359,31 +403,44 @@ class _MarkupScreenState extends State<MarkupScreen> {
             // Raw touches for drawing: a gesture only starts after some
             // movement, which would cut off dots and the start of each line.
             child: Listener(
-              onPointerDown: moving
-                  ? (e) => _down ??= e.localPosition
-                  : (e) {
-                      if (_finger != null) return;
-                      _finger = e.pointer;
-                      _addPoint(e.localPosition, box);
-                    },
+              onPointerDown: (e) {
+                if (_touching.isEmpty) _remembered = false;
+                _touching.add(e.pointer);
+                if (moving) {
+                  _down ??= e.localPosition;
+                } else if (_finger == null) {
+                  _finger = e.pointer;
+                  _addPoint(e.localPosition, box);
+                }
+              },
               onPointerMove: moving ? null : (e) => e.pointer == _finger ? _addPoint(e.localPosition, box) : null,
-              onPointerUp: moving ? (_) => _down = null : (e) => e.pointer == _finger ? _finishLine() : null,
-              onPointerCancel: moving ? (_) => _down = null : (e) => e.pointer == _finger ? _finishLine() : null,
+              onPointerUp: _lift,
+              onPointerCancel: _lift,
               child: GestureDetector(
                 onTapUp: moving ? (d) => setState(() => _selected = _markAt(d.localPosition, box)) : null,
-                onScaleStart: moving ? (d) => _startMove(d, box) : null,
-                onScaleUpdate: moving ? (d) => _move(d, box) : null,
-                onScaleEnd: moving ? (_) => _last = null : null,
-                child: SizedBox.fromSize(
-                  key: const ValueKey('page'),
-                  size: box,
-                  child: ClipRect(
-                    child: CustomPaint(
-                      foregroundPainter: _MarkupPainter(
-                        [..._marks, if (_line != null) _drawn(_line!)],
-                        selected == null ? null : _bounds(_marks[selected], box),
+                child: RawGestureDetector(
+                  gestures: {
+                    if (moving)
+                      _MoveAndTurn: GestureRecognizerFactoryWithHandlers<_MoveAndTurn>(
+                        _MoveAndTurn.new,
+                        (fingers) => fingers
+                          ..gestureSettings = MediaQuery.maybeGestureSettingsOf(context)
+                          ..onStart = ((d) => _startMove(d, box))
+                          ..onUpdate = ((d) => _move(d, box))
+                          ..onEnd = ((_) => _last = null),
                       ),
-                      child: Image.memory(image, fit: BoxFit.fill, gaplessPlayback: true),
+                  },
+                  child: SizedBox.fromSize(
+                    key: const ValueKey('page'),
+                    size: box,
+                    child: ClipRect(
+                      child: CustomPaint(
+                        foregroundPainter: _MarkupPainter(
+                          [..._marks, if (_line != null) _drawn(_line!)],
+                          selected == null ? null : _marks[selected],
+                        ),
+                        child: Image.memory(image, fit: BoxFit.fill, gaplessPlayback: true),
+                      ),
                     ),
                   ),
                 ),
@@ -413,7 +470,7 @@ class _MarkupScreenState extends State<MarkupScreen> {
               child: Padding(
                 padding: EdgeInsets.symmetric(horizontal: 16),
                 child: Text(
-                  'Tap a text or signature to move or change it.',
+                  'Tap a text or signature to change it. With two fingers you can resize and turn it.',
                   textAlign: TextAlign.center,
                   style: TextStyle(fontSize: 13, color: Colors.white70),
                 ),
@@ -533,23 +590,44 @@ class _MarkupScreenState extends State<MarkupScreen> {
   }
 }
 
+/// Moves with one finger, and resizes and turns with two. Flutter only notices
+/// two fingers when they move apart or sideways, which they hardly do to turn
+/// something. Here they count from the moment both are down.
+class _MoveAndTurn extends ScaleGestureRecognizer {
+  @override
+  void handleEvent(PointerEvent event) {
+    super.handleEvent(event);
+    if (event is PointerDownEvent && pointerCount > 1) resolve(GestureDisposition.accepted);
+  }
+}
+
 class _MarkupPainter extends CustomPainter {
   _MarkupPainter(this.marks, this.selected);
 
   final List<Mark> marks;
-  final Rect? selected;
+  final Mark? selected;
 
   @override
   void paint(Canvas canvas, Size size) {
     paintMarks(canvas, size, marks);
-    if (selected == null) return;
-    canvas.drawRRect(
-      RRect.fromRectAndRadius(selected!.inflate(6), const Radius.circular(6)),
-      Paint()
-        ..color = Brand.tide
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = 2,
-    );
+    final mark = selected;
+    if (mark == null) return;
+    final inside = placedSize(mark, size);
+    canvas
+      ..save()
+      ..translate(mark.x * size.width, mark.y * size.height)
+      ..rotate(mark.angle)
+      ..drawRRect(
+        RRect.fromRectAndRadius(
+          Rect.fromCenter(center: Offset.zero, width: inside.width + 12, height: inside.height + 12),
+          const Radius.circular(6),
+        ),
+        Paint()
+          ..color = Brand.tide
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 2,
+      )
+      ..restore();
   }
 
   @override

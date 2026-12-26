@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:math' as math;
 import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
@@ -160,6 +161,133 @@ void main() {
     expect(saved, hasLength(1));
   });
 
+  /// Opens a page with a signature in the middle, and returns that middle.
+  Future<(Future<List<Mark>?>, Offset)> sign(WidgetTester tester) async {
+    await tester.runAsync(() => store.storage.saveSignatures(const [Signature(strokes: _signature)]));
+    final result = await open(tester);
+    await tester.tap(find.text('Signature'));
+    await settle(tester);
+    await tester.tap(find.bySemanticsLabel('Use signature 1'));
+    await settle(tester);
+    return (result, tester.getCenter(find.byKey(const ValueKey('page'))));
+  }
+
+  /// Turns two fingers around [middle]. They only move apart if [grow] isn't 1.
+  /// The first one can stay on the page, and is returned.
+  Future<TestGesture> turn(
+    WidgetTester tester,
+    Offset middle,
+    double degrees, {
+    double apart = 120,
+    double grow = 1,
+    bool stay = false,
+  }) async {
+    Offset side(double part) =>
+        Offset.fromDirection(degrees * part * math.pi / 180, apart / 2 * (1 + (grow - 1) * part));
+    final first = await tester.startGesture(middle - side(0), pointer: 21);
+    final second = await tester.startGesture(middle + side(0), pointer: 22);
+    for (var i = 1; i <= 40; i++) {
+      await first.moveTo(middle - side(i / 40));
+      await second.moveTo(middle + side(i / 40));
+    }
+    await second.up();
+    if (!stay) await first.up();
+    await tester.pump();
+    return first;
+  }
+
+  const degree = math.pi / 180;
+
+  testWidgets('two fingers turn a signature to any angle', (tester) async {
+    await setUpStore(tester);
+    final (result, middle) = await sign(tester);
+    // The fingers stay just as far apart, so there is nothing but the turning.
+    await turn(tester, middle, 40);
+    await turn(tester, middle, -100);
+    await tester.tap(find.text('Save'));
+    await settle(tester);
+    final mark = (await result)!.single;
+    // The first 5 degrees of each touch don't count.
+    expect(mark.tilt, closeTo((35 - 95 + 360) * degree, 0.001));
+    expect(mark.size, closeTo(0.26, 0.001));
+    expect([mark.x, mark.y], [closeTo(0.5, 0.001), closeTo(0.5, 0.001)]);
+    expect(Mark.fromJson(mark.toJson()).tilt, closeTo(mark.tilt, 0.0001));
+  });
+
+  testWidgets('a signature stays straight when it is only made larger, and snaps to straight', (tester) async {
+    await setUpStore(tester);
+    final clicks = <dynamic>[];
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+      if (call.method == 'HapticFeedback.vibrate') clicks.add(call.arguments);
+      return null;
+    });
+    addTearDown(() => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, null));
+    final (result, middle) = await sign(tester);
+    await turn(tester, middle, 7, grow: 1.5);
+    await turn(tester, middle, -4);
+    expect(clicks, isEmpty);
+    await turn(tester, middle, 96);
+    expect(clicks, hasLength(1));
+    await tester.tap(find.text('Save'));
+    await settle(tester);
+    final mark = (await result)!.single;
+    expect(mark.size, closeTo(0.39, 0.001));
+    expect(mark.tilt, math.pi / 2);
+  });
+
+  testWidgets('a turned signature is found where it is seen, and one Undo takes a touch back', (tester) async {
+    await setUpStore(tester);
+    final (result, middle) = await sign(tester);
+    await turn(tester, middle, 95);
+    final chosen = find.byTooltip('Delete');
+    // It was wide and is now high.
+    for (final (at, found) in [(const Offset(50, 0), findsNothing), (const Offset(0, -50), findsOneWidget)]) {
+      await tester.tapAt(middle + at);
+      await tester.pump();
+      expect(chosen, found);
+    }
+
+    // The fingers are beside it, and nothing is chosen. One of them moves on.
+    await tester.tapAt(middle + const Offset(130, 150));
+    await tester.pump();
+    expect(chosen, findsNothing);
+    final finger = await turn(tester, middle, 50, apart: 200, stay: true);
+    await finger.moveBy(const Offset(30, 40));
+    await finger.moveBy(const Offset(10, 10));
+    await finger.up();
+    await tester.pump();
+    expect(chosen, findsOneWidget);
+    await tester.tap(find.byTooltip('Undo'));
+    await tester.pump();
+    await tester.tap(find.text('Save'));
+    await settle(tester);
+    final mark = (await result)!.single;
+    expect(mark.tilt, math.pi / 2);
+    expect([mark.x, mark.y], [closeTo(0.5, 0.001), closeTo(0.5, 0.001)]);
+  });
+
+  testWidgets('touching with two fingers changes nothing, and a turned page turns the same way', (tester) async {
+    await setUpStore(tester, rotation: 90);
+    final (result, middle) = await sign(tester);
+    await turn(tester, middle, 0);
+    await tester.tap(find.byTooltip('Undo'));
+    await tester.pump();
+    // Nothing is left to undo: only the signature itself was a change.
+    expect(tester.widget<IconButton>(find.ancestor(of: find.byIcon(Icons.undo), matching: find.byType(IconButton))).onPressed, isNull);
+
+    await tester.tap(find.text('Signature'));
+    await settle(tester);
+    await tester.tap(find.bySemanticsLabel('Use signature 1'));
+    await settle(tester);
+    await turn(tester, middle, 35);
+    await tester.tap(find.text('Save'));
+    await settle(tester);
+    final mark = (await result)!.single;
+    expect(mark.turns, 3);
+    expect(mark.tilt, closeTo(30 * degree, 0.001));
+    expect(turnMark(mark, 1).angle, closeTo(mark.angle - 3 * math.pi / 2, 0.001));
+  });
+
   testWidgets('signs with other ink, sideways, and takes lines back', (tester) async {
     await setUpStore(tester);
     final asked = <dynamic>[];
@@ -272,6 +400,19 @@ void main() {
       expect(page().edits.marks, hasLength(1));
       await store.editPages('d', [page().id], (p) => p.edits.withCorners(null).withFilter(PageFilter.original));
       expect(page().file, page().original);
+    });
+  });
+
+  testWidgets('signing keeps a large page as sharp as it was', (tester) async {
+    await tester.runAsync(() async {
+      // See-through pictures get white behind them, like paper.
+      final large = img.encodePng(img.Image(width: 3000, height: 40, numChannels: 4));
+      final signed = await burnMarks(large, const [_pen]);
+      expect((signed.width, signed.height), (3000, 40));
+      final page = img.decodeJpg(signed.bytes)!;
+      expect(page.width, 3000);
+      expect(page.getPixel(30, 5).r, greaterThan(250));
+      expect(page.getPixel(1500, 20).g, lessThan(80));
     });
   });
 
@@ -417,6 +558,36 @@ void main() {
       int blue(int x) => pixels.getUint8((50 * 100 + x) * 4 + 2);
       expect(blue(25), 0);
       expect(blue(75), 0x76);
+    });
+  });
+
+  testWidgets('a turned signature is saved the way it is seen', (tester) async {
+    await tester.runAsync(() async {
+      Future<int> darkest(double tilt, int x, int y) async {
+        final recorder = ui.PictureRecorder();
+        final canvas = Canvas(recorder)..drawColor(const Color(0xFFFFFFFF), BlendMode.src);
+        paintMarks(canvas, const Size(100, 100), [
+          Mark(
+            type: MarkType.signature,
+            color: 0xFF000000,
+            size: 0.8,
+            strokes: const [[0, 0.02, 0.5, 0.02, 1, 0.02]],
+            ink: const SignatureInk(line: InkLine.ballpoint, thickness: 0.1),
+            tilt: tilt,
+          ),
+        ]);
+        final pixels = (await (await recorder.endRecording().toImage(100, 100)).toByteData())!;
+        return [
+          for (var dx = -3; dx <= 3; dx++)
+            for (var dy = -3; dy <= 3; dy++) pixels.getUint8(((y + dy) * 100 + x + dx) * 4),
+        ].reduce(math.min);
+      }
+
+      // A line to the right goes down to the right when it is turned by 45 degrees.
+      expect(await darkest(0, 72, 50), lessThan(60));
+      expect(await darkest(0, 66, 66), greaterThan(240));
+      expect(await darkest(math.pi / 4, 66, 66), lessThan(60));
+      expect(await darkest(math.pi / 4, 66, 34), greaterThan(240));
     });
   });
 

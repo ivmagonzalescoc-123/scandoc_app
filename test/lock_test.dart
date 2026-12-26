@@ -22,6 +22,7 @@ import 'package:scandoc/state/membership_store.dart';
 import 'package:scandoc/state/news_store.dart';
 import 'package:scandoc/theme.dart';
 import 'package:scandoc/widgets/common.dart';
+import 'package:scandoc/widgets/document_selection.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 Uint8List _hex(String s) =>
@@ -173,7 +174,7 @@ void main() {
 
     test('leaves nothing readable on the phone', () async {
       final doc = await scan(2);
-      await store.setStamps(doc.id, const Stamps(watermark: OwnWatermark(text: 'Very secret deal')));
+      await store.setStamps({doc.id: const Stamps(watermark: OwnWatermark(text: 'Very secret deal'))});
       await store.editPages(doc.id, [doc.pages.first.id], (p) => p.edits.withFilter(PageFilter.grayscale));
       final page = store.byId(doc.id)!.pages.first;
       expect(page.original, isNot(page.file));
@@ -507,7 +508,7 @@ void main() {
             data: MediaQuery.of(context).copyWith(textScaler: TextScaler.linear(text), disableAnimations: true),
             child: child!,
           ),
-          home: const Scaffold(body: DocumentsTab()),
+          home: Scaffold(body: DocumentsTab(selection: DocumentSelection())),
         ),
       ));
       await tester.pump();
@@ -628,12 +629,19 @@ void main() {
       // Deleting it doesn't need the password.
       await menu(tester, 'Delete');
       await tap(tester, find.widgetWithText(TextButton, 'Delete'));
-      await until(tester, () => store.documents.isEmpty && Directory('${root.path}/pages').listSync().isEmpty);
+      await until(tester, () => store.documents.isEmpty);
+      // It stays locked in the trash.
+      expect(store.trash.single.lock, isNotNull);
+      expect(readable(), 0);
     });
 
     testWidgets('the questions fit on a small phone with large text', (tester) async {
       await pump(tester, size: const Size(320, 568), text: 1.6);
       await lock(tester);
+      // The message at the bottom goes away.
+      for (var i = 0; i < 12; i++) {
+        await tester.pump(const Duration(milliseconds: 500));
+      }
       await tap(tester, find.text('Contract'));
       await enter(tester, 'wrong one');
       await until(tester, () => find.text('This is not the password.').evaluate().isNotEmpty);

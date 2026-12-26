@@ -1,13 +1,25 @@
 package com.scandoc.scandoc
 
 import android.annotation.SuppressLint
+import android.app.DownloadManager
 import android.content.ActivityNotFoundException
+import android.content.ContentValues
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.media.MediaScannerConnection
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.CancellationSignal
+import android.os.Environment
+import android.os.ParcelFileDescriptor
+import android.print.PageRange
+import android.print.PrintAttributes
+import android.print.PrintDocumentAdapter
+import android.print.PrintDocumentInfo
+import android.print.PrintManager
 import android.provider.DocumentsContract
+import android.provider.MediaStore
 import android.provider.Settings
 import android.telephony.TelephonyManager
 import com.google.mlkit.vision.codescanner.GmsBarcodeScannerOptions
@@ -17,6 +29,7 @@ import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
 import java.io.File
+import java.io.FileOutputStream
 import java.io.IOException
 import java.security.MessageDigest
 import java.util.Locale
@@ -77,7 +90,13 @@ class MainActivity : FlutterActivity() {
             if (call.method == "scan") scanCode(result) else result.notImplemented()
         }
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "scandoc/files").setMethodCallHandler { call, result ->
-            if (call.method == "save") saveFile(call, result) else result.notImplemented()
+            when (call.method) {
+                "save" -> saveFile(call, result)
+                "download" -> download(call, result)
+                "showDownloads" -> showDownloads(result)
+                "print" -> printFile(call, result)
+                else -> result.notImplemented()
+            }
         }
     }
 
@@ -106,26 +125,173 @@ class MainActivity : FlutterActivity() {
         saving = null
         val target = data?.data
         if (resultCode != RESULT_OK || target == null) return result.success(false)
+        inBackground(result) { copy(file, target) { DocumentsContract.deleteDocument(contentResolver, target) } }
+    }
+
+    /** Runs [work] while the screen goes on, and tells the app how it ended. */
+    private fun inBackground(result: MethodChannel.Result, work: () -> Unit) {
         thread {
-            val problem = copy(file, target)
+            val problem = try {
+                work()
+                null
+            } catch (e: Exception) {
+                e.message ?: "The file could not be saved"
+            }
             runOnUiThread {
                 if (problem == null) result.success(true) else result.error("save_failed", problem, null)
             }
         }
     }
 
-    /** Returns what went wrong, or null. Doesn't leave half a file behind. */
-    private fun copy(file: File, target: Uri): String? = try {
-        // "wt" empties a file that is replaced; "w" can leave its old end.
-        val output = contentResolver.openOutputStream(target, "wt") ?: throw IOException("The folder can't be opened")
-        output.use { out -> file.inputStream().use { it.copyTo(out, 1 shl 16) } }
-        null
-    } catch (e: Exception) {
+    /** Doesn't leave half a file behind: [discard] deletes it. */
+    private fun copy(file: File, target: Uri, discard: () -> Unit) {
         try {
-            DocumentsContract.deleteDocument(contentResolver, target)
-        } catch (_: Exception) {
+            // "wt" empties a file that is replaced; "w" can leave its old end.
+            val output = contentResolver.openOutputStream(target, "wt") ?: throw IOException("The folder can't be opened")
+            output.use { out -> file.inputStream().use { it.copyTo(out, 1 shl 16) } }
+        } catch (e: Exception) {
+            try {
+                discard()
+            } catch (_: Exception) {
+            }
+            throw e
         }
-        e.message ?: "The file could not be saved"
+    }
+
+    /**
+     * Saves a file in Downloads > ScanDoc without asking where. A new file never
+     * replaces another one: it gets a number behind its name.
+     */
+    private fun download(call: MethodCall, result: MethodChannel.Result) {
+        val file = File(call.argument<String>("path")!!)
+        val name = call.argument<String>("name")!!
+        val type = call.argument<String>("type")!!
+        inBackground(result) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                val target = newDownload(name, type)
+                copy(file, target) { contentResolver.delete(target, null, null) }
+            } else {
+                // The app has asked for the storage permission by now.
+                @Suppress("DEPRECATION")
+                val downloads = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
+                val folder = File(downloads, FOLDER)
+                if (!folder.isDirectory && !folder.mkdirs()) throw IOException("The Downloads folder can't be opened")
+                val target = generateSequence(1) { it + 1 }.map { File(folder, numbered(name, it)) }.first { !it.exists() }
+                copy(file, Uri.fromFile(target)) { target.delete() }
+                MediaScannerConnection.scanFile(this, arrayOf(target.path), arrayOf(type), null)
+            }
+        }
+    }
+
+    /** Android numbers files with the same name itself, but gives up after 32. */
+    private fun newDownload(name: String, type: String): Uri {
+        var number = 1
+        while (true) {
+            val values = ContentValues().apply {
+                put(MediaStore.MediaColumns.DISPLAY_NAME, numbered(name, number))
+                put(MediaStore.MediaColumns.MIME_TYPE, type)
+                put(MediaStore.MediaColumns.RELATIVE_PATH, "${Environment.DIRECTORY_DOWNLOADS}/$FOLDER")
+            }
+            try {
+                return contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+                    ?: throw IOException("The Downloads folder can't be opened")
+            } catch (e: IllegalStateException) {
+                if (e.message?.contains("unique file") != true) throw e
+                number++
+            }
+        }
+    }
+
+    private fun numbered(name: String, number: Int): String {
+        if (number == 1) return name
+        val file = File(name)
+        return "${file.nameWithoutExtension} ($number).${file.extension}"
+    }
+
+    /**
+     * Opens that folder in the phone's own file manager. If it can't, the list of
+     * downloads, which on some phones only has those of the browser.
+     */
+    private fun showDownloads(result: MethodChannel.Result) {
+        val folder = DocumentsContract.buildDocumentUri(
+            "com.android.externalstorage.documents",
+            "primary:${Environment.DIRECTORY_DOWNLOADS}/$FOLDER",
+        )
+        val ways = listOf(
+            Intent(Intent.ACTION_VIEW).setDataAndType(folder, DocumentsContract.Document.MIME_TYPE_DIR),
+            Intent(DownloadManager.ACTION_VIEW_DOWNLOADS),
+        )
+        result.success(
+            ways.any {
+                try {
+                    startActivity(it)
+                    true
+                } catch (_: RuntimeException) {
+                    false
+                }
+            },
+        )
+    }
+
+    /**
+     * Opens Android's print window for a PDF, which can be larger than the memory
+     * Android gives an app. The file is deleted when that window is closed.
+     */
+    private fun printFile(call: MethodCall, result: MethodChannel.Result) {
+        val file = File(call.argument<String>("path")!!)
+        val name = call.argument<String>("name")!!
+        val pages = call.argument<Int>("pages")!!
+        val adapter = object : PrintDocumentAdapter() {
+            override fun onLayout(
+                before: PrintAttributes?,
+                now: PrintAttributes?,
+                stop: CancellationSignal?,
+                callback: LayoutResultCallback,
+                extras: Bundle?,
+            ) {
+                // The pages stay the same on any paper: Android makes them fit.
+                val info = PrintDocumentInfo.Builder(name)
+                    .setContentType(PrintDocumentInfo.CONTENT_TYPE_DOCUMENT)
+                    .setPageCount(pages)
+                    .build()
+                callback.onLayoutFinished(info, true)
+            }
+
+            override fun onWrite(
+                ranges: Array<out PageRange>?,
+                target: ParcelFileDescriptor,
+                stop: CancellationSignal?,
+                callback: WriteResultCallback,
+            ) {
+                thread {
+                    val problem = try {
+                        FileOutputStream(target.fileDescriptor).use { out ->
+                            file.inputStream().use { it.copyTo(out, 1 shl 16) }
+                        }
+                        null
+                    } catch (e: IOException) {
+                        e.message ?: "The pages could not be read"
+                    }
+                    runOnUiThread {
+                        when {
+                            stop?.isCanceled == true -> callback.onWriteCancelled()
+                            problem == null -> callback.onWriteFinished(arrayOf(PageRange.ALL_PAGES))
+                            else -> callback.onWriteFailed(problem)
+                        }
+                    }
+                }
+            }
+
+            override fun onFinish() {
+                file.delete()
+            }
+        }
+        try {
+            getSystemService(PrintManager::class.java).print(name, adapter, null)
+            result.success(true)
+        } catch (e: RuntimeException) {
+            result.error("print_failed", e.message ?: "This phone can't print", null)
+        }
     }
 
     /**
@@ -187,5 +353,8 @@ class MainActivity : FlutterActivity() {
 
     private companion object {
         const val SAVE_FILE = 0x5D0C
+
+        /** In Downloads. */
+        const val FOLDER = "ScanDoc"
     }
 }

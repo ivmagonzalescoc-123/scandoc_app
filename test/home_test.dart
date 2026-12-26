@@ -8,6 +8,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:provider/provider.dart';
+import 'package:scandoc/models.dart';
 import 'package:scandoc/screens/documents_tab.dart';
 import 'package:scandoc/screens/opening_screen.dart';
 import 'package:scandoc/services/api.dart';
@@ -16,7 +17,9 @@ import 'package:scandoc/state/documents_store.dart';
 import 'package:scandoc/state/membership_store.dart';
 import 'package:scandoc/state/news_store.dart';
 import 'package:scandoc/theme.dart';
+import 'package:scandoc/widgets/document_selection.dart';
 import 'package:scandoc/widgets/home_clip.dart';
+import 'package:scandoc/widgets/paper_preview.dart';
 import 'package:scandoc/widgets/wordmark.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -300,28 +303,68 @@ void main() {
     }
   });
 
+  /// Shows the list of [docs] as someone without an account sees it.
+  Future<void> Function({List<ScanDocument> docs, DocumentSelection? selection}) prepare(
+    WidgetTester tester,
+    SharedPreferences prefs,
+  ) {
+    final api = Api(client: MockClient((_) async => http.Response('', 500)));
+    final membership = MembershipStore(api, prefs, null, null, null);
+    return ({docs = const [], selection}) => tester.pumpWidget(MultiProvider(
+          key: UniqueKey(),
+          providers: [
+            ChangeNotifierProvider<DocumentsStore>(create: (_) => DocumentsStore(Storage(Directory.systemTemp), docs)),
+            ChangeNotifierProvider.value(value: membership),
+            ChangeNotifierProvider(create: (_) => NewsStore(membership, prefs)),
+          ],
+          child: MaterialApp(
+            theme: lightTheme,
+            home: Scaffold(body: DocumentsTab(selection: selection ?? DocumentSelection())),
+          ),
+        ));
+  }
+
+  testWidgets('a long list only makes the rows on the screen', (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    FlutterSecureStorage.setMockInitialValues({});
+    final docs = [
+      for (var i = 0; i < 500; i++)
+        ScanDocument(
+          id: 'd$i',
+          name: 'Scan $i',
+          createdAt: DateTime(2026),
+          updatedAt: DateTime(2026),
+          pages: const [],
+          folder: i.isEven ? 'School' : null,
+        ),
+    ];
+    final selection = DocumentSelection();
+    final show = prepare(tester, await SharedPreferences.getInstance());
+    int rows() => find.byType(DocumentPicture, skipOffstage: false).evaluate().length;
+    await show(docs: docs, selection: selection);
+    await tester.pump();
+    await tester.drag(find.byType(CustomScrollView), const Offset(0, -3000));
+    await tester.pump();
+    expect(rows(), inInclusiveRange(4, 20));
+    selection.addAll(docs);
+    await tester.pump();
+    expect(find.text('500 selected'), findsOneWidget);
+    expect(rows(), inInclusiveRange(4, 20));
+    await tester.pumpWidget(const SizedBox());
+  });
+
   testWidgets('the home page fits on any phone and tablet, also with large text', (tester) async {
     addTearDown(tester.view.reset);
     addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
     SharedPreferences.setMockInitialValues({});
     FlutterSecureStorage.setMockInitialValues({});
-    final api = Api(client: MockClient((_) async => http.Response('', 500)));
-    final prefs = await SharedPreferences.getInstance();
-    final membership = MembershipStore(api, prefs, null, null, null);
+    final show = prepare(tester, await SharedPreferences.getInstance());
     tester.view.devicePixelRatio = 1;
     for (final width in const [320.0, 360.0, 412.0, 560.0, 592.0, 800.0, 1280.0]) {
       for (final text in const [1.0, 1.3, 1.4, 2.0]) {
         tester.view.physicalSize = Size(width, 800);
         tester.platformDispatcher.textScaleFactorTestValue = text;
-        await tester.pumpWidget(MultiProvider(
-          key: UniqueKey(),
-          providers: [
-            ChangeNotifierProvider<DocumentsStore>(create: (_) => DocumentsStore(Storage(Directory.systemTemp), [])),
-            ChangeNotifierProvider.value(value: membership),
-            ChangeNotifierProvider(create: (_) => NewsStore(membership, prefs)),
-          ],
-          child: MaterialApp(theme: lightTheme, home: const Scaffold(body: DocumentsTab())),
-        ));
+        await show();
         await tester.pump();
         expect(tester.takeException(), isNull, reason: '$width wide, text $text');
         // The heading is there once: beside the figure, or on its own.

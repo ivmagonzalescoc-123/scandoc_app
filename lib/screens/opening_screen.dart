@@ -135,8 +135,8 @@ class OpeningPainter extends CustomPainter {
 
   static const _width = 88.0, _height = 112.0, _corner = 8.0, _fold = 24.0;
 
-  /// The page around (0, 0).
-  static final _page = () {
+  /// The page around (0, 0), and its folded corner.
+  static final page = () {
     const right = _width / 2, bottom = _height / 2, corner = Radius.circular(_corner);
     return Path()
       ..moveTo(-right + _corner, -bottom)
@@ -151,7 +151,7 @@ class OpeningPainter extends CustomPainter {
       ..close();
   }();
 
-  static final _flap = () {
+  static final flap = () {
     const right = _width / 2, top = -_height / 2, corner = Radius.circular(_corner);
     return Path()
       ..moveTo(right - _fold, top)
@@ -200,7 +200,7 @@ class OpeningPainter extends CustomPainter {
         Path()
           ..fillType = PathFillType.evenOdd
           ..addRect(Offset.zero & size)
-          ..addPath(_page.transform(place.storage), Offset.zero),
+          ..addPath(page.transform(place.storage), Offset.zero),
         background,
       );
     }
@@ -211,8 +211,8 @@ class OpeningPainter extends CustomPainter {
       ..save()
       ..translate(center.dx, center.dy)
       ..scale(scale)
-      ..drawPath(_page, Paint()..color = Brand.paper.withValues(alpha: shown))
-      ..drawPath(_flap, Paint()..color = const Color(0xFFD5E0EA).withValues(alpha: shown));
+      ..drawPath(page, Paint()..color = Brand.paper.withValues(alpha: shown))
+      ..drawPath(flap, Paint()..color = const Color(0xFFD5E0EA).withValues(alpha: shown));
     _paintText(canvas, 1 - _part(t, 0.1, 0.4));
     canvas.restore();
   }
@@ -244,7 +244,7 @@ class OpeningPainter extends CustomPainter {
     final trail = Rect.fromLTRB(left, down ? y - 34 : y, -left, down ? y : y + 34);
     canvas
       ..save()
-      ..clipPath(_page)
+      ..clipPath(page)
       ..drawRect(
         trail,
         Paint()

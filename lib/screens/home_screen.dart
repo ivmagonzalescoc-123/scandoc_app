@@ -5,6 +5,7 @@ import '../state/documents_store.dart';
 import '../state/membership_store.dart';
 import '../state/news_store.dart';
 import '../widgets/common.dart';
+import '../widgets/document_selection.dart';
 import '../widgets/glass.dart';
 import '../widgets/nav_bar.dart';
 import '../widgets/news.dart';
@@ -23,6 +24,7 @@ class HomeScreen extends StatefulWidget {
 
 class _HomeScreenState extends State<HomeScreen> {
   int _tab = 0;
+  final _selection = DocumentSelection();
   late final NewsStore _news = context.read<NewsStore>();
   bool _announcing = false;
 
@@ -46,6 +48,7 @@ class _HomeScreenState extends State<HomeScreen> {
   @override
   void dispose() {
     _news.removeListener(_announce);
+    _selection.dispose();
     super.dispose();
   }
 
@@ -78,23 +81,26 @@ class _HomeScreenState extends State<HomeScreen> {
       body: IndexedStack(
         index: tab,
         children: [
-          const DocumentsTab(),
+          DocumentsTab(selection: _selection),
           const ProfileTab(),
           const SettingsTab(),
           // Built only while open, so nothing is loaded until it is needed.
           if (isStaff) tab == 3 ? const AdminTab() : const SizedBox(),
         ],
       ),
-      bottomNavigationBar: NotchedNavBar(
-        index: tab,
-        onSelected: (i) => setState(() => _tab = i),
-        items: [
-          (icon: Icons.description_outlined, selectedIcon: Icons.description, label: 'Documents'),
-          (icon: Icons.account_circle_outlined, selectedIcon: Icons.account_circle, label: 'Profile'),
-          (icon: Icons.settings_outlined, selectedIcon: Icons.settings, label: 'Settings'),
-          if (isStaff)
-            (icon: Icons.admin_panel_settings_outlined, selectedIcon: Icons.admin_panel_settings, label: 'Admin'),
-        ],
+      bottomNavigationBar: SelectionTools(
+        selection: _selection,
+        child: NotchedNavBar(
+          index: tab,
+          onSelected: (i) => setState(() => _tab = i),
+          items: [
+            (icon: Icons.description_outlined, selectedIcon: Icons.description, label: 'Documents'),
+            (icon: Icons.account_circle_outlined, selectedIcon: Icons.account_circle, label: 'Profile'),
+            (icon: Icons.settings_outlined, selectedIcon: Icons.settings, label: 'Settings'),
+            if (isStaff)
+              (icon: Icons.admin_panel_settings_outlined, selectedIcon: Icons.admin_panel_settings, label: 'Admin'),
+          ],
+        ),
       ),
     );
   }

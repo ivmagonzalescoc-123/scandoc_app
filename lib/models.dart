@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'services/document_lock.dart';
 
 enum PageSizeKey { auto, a3, a4, a5, a6, b4, b5, letter, legal, tabloid, executive, idCard, photo4x6 }
@@ -98,6 +100,7 @@ class Mark {
     this.x = 0.5,
     this.y = 0.5,
     this.turns = 0,
+    this.tilt = 0,
   });
 
   final MarkType type;
@@ -120,10 +123,25 @@ class Mark {
   /// Quarter turns clockwise, so it reads upright on a page that was rotated.
   final int turns;
 
-  /// Text and signatures can be moved and resized.
+  /// How much further it was turned with two fingers: clockwise, in radians.
+  final double tilt;
+
+  /// The whole way it is turned.
+  double get angle => turns * math.pi / 2 + tilt;
+
+  /// Text and signatures can be moved, resized and turned.
   bool get isPlaced => type == MarkType.text || type == MarkType.signature;
 
-  Mark copyWith({int? color, double? size, List<List<double>>? strokes, String? text, double? x, double? y}) => Mark(
+  Mark copyWith({
+    int? color,
+    double? size,
+    List<List<double>>? strokes,
+    String? text,
+    double? x,
+    double? y,
+    double? tilt,
+  }) =>
+      Mark(
         type: type,
         color: color ?? this.color,
         size: size ?? this.size,
@@ -133,6 +151,7 @@ class Mark {
         x: x ?? this.x,
         y: y ?? this.y,
         turns: turns,
+        tilt: tilt ?? this.tilt,
       );
 
   Map<String, dynamic> toJson() => {
@@ -145,6 +164,7 @@ class Mark {
         'x': x,
         'y': y,
         'turns': turns,
+        if (tilt != 0) 'tilt': (tilt * 10000).round() / 10000,
       };
 
   factory Mark.fromJson(Map<String, dynamic> j) => Mark(
@@ -157,6 +177,7 @@ class Mark {
         x: (j['x'] as num).toDouble(),
         y: (j['y'] as num).toDouble(),
         turns: j['turns'] as int? ?? 0,
+        tilt: (j['tilt'] as num?)?.toDouble() ?? 0,
       );
 }
 
@@ -278,8 +299,8 @@ class ScanPage {
   /// Clockwise rotation in degrees: 0, 90, 180 or 270.
   final int rotation;
 
-  ScanPage copyWith({int? rotation}) => ScanPage(
-        id: id,
+  ScanPage copyWith({String? id, int? rotation}) => ScanPage(
+        id: id ?? this.id,
         file: file,
         width: width,
         height: height,
@@ -531,6 +552,8 @@ class ScanDocument {
     this.translateUnlocked = false,
     this.stamps = const Stamps(),
     this.lock,
+    this.folder,
+    this.deletedAt,
   });
 
   final String id;
@@ -552,8 +575,15 @@ class ScanDocument {
   final Stamps stamps;
 
   /// Null without a password. While nobody entered it, the pages above are not
-  /// known, nor anything else but the name and dates.
+  /// known, nor anything else but the name, folder and dates.
   final DocumentLock? lock;
+
+  /// The name of the folder it is in, if any. A folder exists for as long as a
+  /// document is in it.
+  final String? folder;
+
+  /// When it was put in the trash. Null for all others.
+  final DateTime? deletedAt;
 
   /// How many pages there are, also while they are locked.
   int get pageCount => pages.isEmpty ? lock?.pages ?? 0 : pages.length;
@@ -574,6 +604,8 @@ class ScanDocument {
     bool? translateUnlocked,
     Stamps? stamps,
     DocumentLock? Function()? lock,
+    String? Function()? folder,
+    DateTime? Function()? deletedAt,
   }) =>
       ScanDocument(
         id: id ?? this.id,
@@ -588,6 +620,8 @@ class ScanDocument {
         translateUnlocked: translateUnlocked ?? this.translateUnlocked,
         stamps: stamps ?? this.stamps,
         lock: lock == null ? this.lock : lock(),
+        folder: folder == null ? this.folder : folder(),
+        deletedAt: deletedAt == null ? this.deletedAt : deletedAt(),
       );
 
   /// Same document with other pages, keeping its modified date.
@@ -605,6 +639,8 @@ class ScanDocument {
         'name': name,
         'createdAt': createdAt.toIso8601String(),
         'updatedAt': updatedAt.toIso8601String(),
+        'folder': ?folder,
+        'deletedAt': ?deletedAt?.toIso8601String(),
         if (lock case final lock?) ...{'pages': const [], 'lock': lock.toJson()} else ...contents(),
       };
 
@@ -632,6 +668,8 @@ class ScanDocument {
         translateUnlocked: j['translateUnlocked'] as bool? ?? false,
         stamps: j['stamps'] == null ? const Stamps() : Stamps.fromJson(j['stamps'] as Map<String, dynamic>),
         lock: j['lock'] == null ? null : DocumentLock.fromJson(j['lock'] as Map<String, dynamic>),
+        folder: j['folder'] as String?,
+        deletedAt: j['deletedAt'] == null ? null : DateTime.parse(j['deletedAt'] as String),
       );
 }
 

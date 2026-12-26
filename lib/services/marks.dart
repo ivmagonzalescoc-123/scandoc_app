@@ -5,6 +5,7 @@ import 'dart:ui' as ui;
 import 'package:flutter/painting.dart';
 
 import '../models.dart';
+import 'image_ops.dart';
 import 'ink.dart';
 import 'storage.dart';
 
@@ -29,7 +30,7 @@ void paintMarks(Canvas canvas, Size page, List<Mark> marks) {
         canvas
           ..save()
           ..translate(mark.x * page.width, mark.y * page.height)
-          ..rotate(mark.turns * math.pi / 2);
+          ..rotate(mark.angle);
         final size = placedSize(mark, page);
         canvas.translate(-size.width / 2, -size.height / 2);
         if (mark.type == MarkType.text) {
@@ -104,6 +105,7 @@ Mark turnMark(Mark mark, int by) {
     x: x,
     y: y,
     turns: (mark.turns + by) % 4,
+    tilt: mark.tilt,
   );
 }
 
@@ -158,12 +160,13 @@ Signature? trimSignature(Signature drawn) {
 }
 
 /// Puts [marks] on a page image for good.
-Future<Uint8List> burnMarks(Uint8List image, List<Mark> marks) async {
-  final codec = await ui.instantiateImageCodec(image);
-  final source = (await codec.getNextFrame()).image;
+Future<Rendered> burnMarks(Uint8List image, List<Mark> marks) async {
+  final source = await openImage(image);
   final (width, height) = (source.width, source.height);
   final recorder = ui.PictureRecorder();
-  final canvas = Canvas(recorder)..drawImage(source, Offset.zero, Paint());
+  final canvas = Canvas(recorder)
+    ..drawColor(const Color(0xFFFFFFFF), BlendMode.src)
+    ..drawImage(source, Offset.zero, Paint());
   paintMarks(canvas, Size(width.toDouble(), height.toDouble()), marks);
   final picture = recorder.endRecording();
   final result = await picture.toImage(width, height);
@@ -171,6 +174,5 @@ Future<Uint8List> burnMarks(Uint8List image, List<Mark> marks) async {
   picture.dispose();
   source.dispose();
   result.dispose();
-  codec.dispose();
-  return Storage.encodeJpeg(pixels, width, height);
+  return (bytes: await Storage.encodeJpeg(pixels, width, height), width: width, height: height);
 }

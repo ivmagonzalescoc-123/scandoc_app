@@ -23,6 +23,9 @@ const watermarkText = 'Scanned with ScanDoc - Free plan';
 const watermarkSize = 7.0;
 const watermarkOffset = 6.0;
 
+/// A document in a PDF. With [watermark], its pages get the mark of the Free plan.
+typedef PdfPart = ({ScanDocument doc, bool watermark});
+
 /// Writes the PDF to a file, on a background isolate so large documents don't
 /// freeze the UI. Only one page is in memory at a time: a book of hundreds of
 /// pages would otherwise need more than the phone gives an app.
@@ -30,23 +33,22 @@ const watermarkOffset = 6.0;
 /// Free tier exports carry a small watermark at the bottom of every page.
 /// With [textFont], recognized text is added invisibly over the scans so it can
 /// be searched, selected and copied. [stampFonts] has the fonts of the
-/// document's own watermark and page numbers. With [password], nobody can open
-/// the file without it.
+/// documents' own watermarks and page numbers. With [password], nobody can open
+/// the file without it. Several [parts] go after each other, each on its own
+/// paper and with its own page numbers.
 Future<void> writePdf(
-  ScanDocument doc,
+  List<PdfPart> parts,
   String rootPath,
   String path, {
-  required bool watermark,
   ByteData? textFont,
   Map<StampFont, ByteData> stampFonts = const {},
   String? password,
 }) =>
     Isolate.run(
       () => writePdfHere(
-        doc,
+        parts,
         rootPath,
         path,
-        watermark: watermark,
         textFont: textFont,
         stampFonts: stampFonts,
         password: password,
@@ -55,10 +57,9 @@ Future<void> writePdf(
 
 /// Like [writePdf], on the isolate that calls it. Leaves no file if it fails.
 Future<void> writePdfHere(
-  ScanDocument doc,
+  List<PdfPart> parts,
   String rootPath,
   String path, {
-  required bool watermark,
   ByteData? textFont,
   Map<StampFont, ByteData> stampFonts = const {},
   String? password,
@@ -68,7 +69,7 @@ Future<void> writePdfHere(
   var done = false;
   try {
     final stream = _FileStream(output);
-    final pdf = _pdf(doc, rootPath, images, watermark: watermark, textFont: textFont, stampFonts: stampFonts);
+    final pdf = _pdf(parts, rootPath, images, textFont: textFont, stampFonts: stampFonts);
     if (password != null) pdf.document.encryption = PdfPassword(pdf.document, password);
     await pdf.write(stream);
     stream.flush();
@@ -81,20 +82,24 @@ Future<void> writePdfHere(
 }
 
 pw.Document _pdf(
-  ScanDocument doc,
+  List<PdfPart> parts,
   String rootPath,
   _ImageFile images, {
-  required bool watermark,
   required ByteData? textFont,
   required Map<StampFont, ByteData> stampFonts,
 }) {
-  final pdf = pw.Document(title: doc.name, creator: 'ScanDoc', producer: 'ScanDoc');
+  final title = parts.map((part) => part.doc.name).join(', ');
+  final pdf = pw.Document(title: title, creator: 'ScanDoc', producer: 'ScanDoc');
   // Created on first use, so documents without text don't carry the font.
   PdfTtfFont? font;
   final stampFont = <StampFont, PdfTtfFont>{};
   PdfTtfFont fontOf(StampFont f) => stampFont[f] ??= PdfTtfFont(pdf.document, stampFonts[f]!);
 
-  for (final (i, page) in doc.pages.indexed) {
+  final pages = [
+    for (final (:doc, :watermark) in parts)
+      for (final (i, page) in doc.pages.indexed) (doc, watermark, i, page),
+  ];
+  for (final (doc, watermark, i, page) in pages) {
     final image = _pageImage(File('$rootPath/${page.file}'), images);
     final l = layoutPage(page, doc.pageSize, doc.orientation);
     final text = textFont == null ? const <PageTextLine>[] : readPageText(rootPath, page) ?? const [];

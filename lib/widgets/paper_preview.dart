@@ -138,3 +138,44 @@ class _StampPainter extends CustomPainter {
   bool shouldRepaint(_StampPainter old) =>
       old.stamps != stamps || old.index != index || old.count != count || old.paper != paper;
 }
+
+/// The first page of a document, small. One with a password only shows a lock.
+class DocumentPicture extends StatelessWidget {
+  const DocumentPicture(this.doc, {super.key});
+
+  final ScanDocument doc;
+
+  @override
+  Widget build(BuildContext context) => SizedBox(
+        width: 46,
+        height: 60,
+        child: Center(
+          child: doc.lock != null
+              ? const _LockedPage()
+              : doc.pages.isEmpty
+                  ? const Icon(Icons.description_outlined)
+                  : PaperPreview.of(doc, 0, width: 44, maxHeight: 58),
+        ),
+      );
+}
+
+/// Stands for the first page of a document with a password.
+class _LockedPage extends StatelessWidget {
+  const _LockedPage();
+
+  @override
+  Widget build(BuildContext context) {
+    final color = Theme.of(context).colorScheme.primary;
+    return Container(
+      width: 42,
+      height: 56,
+      alignment: Alignment.center,
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: 0.1),
+        borderRadius: BorderRadius.circular(4),
+        border: Border.all(color: color.withValues(alpha: 0.35)),
+      ),
+      child: Icon(Icons.lock, size: 20, color: color, semanticLabel: 'Locked with a password'),
+    );
+  }
+}

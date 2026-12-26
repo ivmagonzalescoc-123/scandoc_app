@@ -37,7 +37,7 @@ void main() {
   Future<Uint8List> build(ScanDocument doc, {required bool watermark, ByteData? textFont, bool isolate = false}) async {
     final folder = await root.createTemp('out');
     final path = '${folder.path}/test.pdf';
-    await (isolate ? writePdf : writePdfHere)(doc, root.path, path, watermark: watermark, textFont: textFont);
+    await (isolate ? writePdf : writePdfHere)([(doc: doc, watermark: watermark)], root.path, path, textFont: textFont);
     expect([for (final f in folder.listSync()) f.uri.pathSegments.last], ['test.pdf']);
     return File(path).readAsBytes();
   }
@@ -121,6 +121,20 @@ void main() {
     expect(text.substring(table), matches(RegExp(r'^\d+ 0 obj\n<<[^\n]*/Type/XRef')));
   });
 
+  test('several documents go in one PDF, each on its own paper', () async {
+    final folder = await root.createTemp('out');
+    final parts = [
+      (doc: doc([0], PageSizeKey.a4), watermark: true),
+      (doc: doc([90, 0], PageSizeKey.letter), watermark: false),
+    ];
+    await writePdf(parts, root.path, '${folder.path}/x.pdf');
+    final boxes = mediaBoxes(File('${folder.path}/x.pdf').readAsBytesSync());
+    expect(boxes, hasLength(3));
+    expect(boxes[0], startsWith('0 0 841.89'));
+    expect(boxes[1], startsWith('0 0 612'));
+    expect(boxes[2], startsWith('0 0 792'));
+  });
+
   test('a page that can’t be read leaves no half PDF behind', () async {
     await File('${root.path}/pages/broken.png').writeAsString('not a picture');
     final folder = await root.createTemp('out');
@@ -128,7 +142,7 @@ void main() {
       ScanPage(id: 'a', file: 'pages/a.png', width: 20, height: 10),
       ScanPage(id: 'b', file: 'pages/broken.png', width: 20, height: 10),
     ]);
-    await expectLater(writePdf(broken, root.path, '${folder.path}/x.pdf', watermark: false), throwsA(anything));
+    await expectLater(writePdf([(doc: broken, watermark: false)], root.path, '${folder.path}/x.pdf'), throwsA(anything));
     expect(folder.listSync(), isEmpty);
   });
 }

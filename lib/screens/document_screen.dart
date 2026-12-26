@@ -117,7 +117,7 @@ class _DocumentScreenState extends State<DocumentScreen> {
 
   Future<void> _deleteDocument(ScanDocument doc) async {
     final navigator = Navigator.of(context);
-    if (await deleteDocument(context, doc)) navigator.pop();
+    if (await deleteDocuments(context, [doc])) navigator.pop();
   }
 
   @override
@@ -166,6 +166,7 @@ class _DocumentScreenState extends State<DocumentScreen> {
                   value: (c, d) => translateDocument(c, d, page: _shownPage(d)),
                   child: _locked('Translate', fullAccess || doc.translateUnlocked),
                 ),
+                PopupMenuItem(value: (c, d) => printPages(c, [d]), child: const Text('Print')),
                 const PopupMenuItem(value: sharePictures, child: Text('Share as pictures')),
                 const PopupMenuItem(value: showDocumentText, child: Text('Copy text')),
               ],

@@ -10,6 +10,20 @@ import 'package:scandoc/state/documents_store.dart';
 
 final _png = img.encodePng(img.Image(width: 20, height: 10));
 
+/// A document that counts how often it was written.
+class _Counted extends ScanDocument {
+  _Counted(String name)
+      : super(id: name, name: name, createdAt: DateTime(2026), updatedAt: DateTime(2026), pages: const []);
+
+  int written = 0;
+
+  @override
+  Map<String, dynamic> toJson() {
+    written++;
+    return super.toJson();
+  }
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   late Directory root;
@@ -33,6 +47,34 @@ void main() {
   test('overlapping saves all finish and the last one wins', () async {
     await Future.wait([for (var i = 0; i < 40; i++) storage.saveDocuments([doc('v$i')])]);
     expect((await Storage(root).loadDocuments()).single.name, 'v39');
+  });
+
+  test('a save only writes the documents that changed', () async {
+    final docs = [for (var i = 0; i < 3; i++) _Counted('d$i')];
+    final store = DocumentsStore(storage, docs);
+    for (final name in ['A', 'B', 'C']) {
+      await store.rename('d1', name);
+    }
+    expect([docs[0].written, docs[2].written], [1, 1]);
+    expect([for (final d in await Storage(root).loadDocuments()) d.name], ['d0', 'C', 'd2']);
+  });
+
+  test('filter pictures are small, and only show what is left after cropping', () async {
+    final photo = img.encodeJpg(img.Image(width: 1200, height: 1600)..clear(img.ColorRgb8(180, 120, 60)));
+    final page = await storage.storePageBytes(photo, 'jpg');
+    final store = DocumentsStore(storage, [doc('a', [page])]);
+    final whole = await store.filterPreviews(page, side: 220);
+    expect(whole.keys, PageFilter.values);
+    final [original, gray] = [for (final f in [PageFilter.original, PageFilter.grayscale]) img.decodeJpg(whole[f]!)!];
+    expect((original.width, original.height), (165, 220));
+    final (color, none) = (original.getPixel(80, 110), gray.getPixel(80, 110));
+    expect([color.r, color.g, color.b], [closeTo(180, 4), closeTo(120, 4), closeTo(60, 4)]);
+    expect([none.r, none.b], everyElement(closeTo(none.g, 2)));
+
+    await store.editPages('a', [page.id], (p) => p.edits.withCorners([0, 0, 0.5, 0, 0.5, 1, 0, 1]));
+    final half = await store.filterPreviews(store.byId('a')!.pages.single, side: 360);
+    final small = img.decodeJpg(half[PageFilter.vivid]!)!;
+    expect([small.width, small.height], [closeTo(135, 1), closeTo(360, 1)]);
   });
 
   test('rapid rotations are all saved', () async {
@@ -162,10 +204,31 @@ void main() {
   });
 
   test('sideways phone photos are stored upright', () async {
-    final photo = img.Image(width: 40, height: 20)..exif.imageIfd.orientation = 6;
-    final source = File('${root.path}/photo.jpg')..writeAsBytesSync(img.encodeJpg(photo));
-    final page = await storage.storePageImage(source.path);
-    expect((page.width, page.height), (20, 40));
+    final source = File('${root.path}/photo.jpg');
+    for (var way = 1; way <= 8; way++) {
+      // Dark in one corner, with a note on how to turn it.
+      final photo = img.Image(width: 48, height: 32)..clear(img.ColorRgb8(230, 230, 230));
+      img.fillRect(photo, x1: 0, y1: 0, x2: 15, y2: 7, color: img.ColorRgb8(20, 20, 20));
+      photo.exif.imageIfd.orientation = way;
+      final jpeg = img.encodeJpg(photo);
+      source.writeAsBytesSync(jpeg);
+      final page = await storage.storePageImage(source.path);
+      final upright = img.bakeOrientation(img.decodeJpg(jpeg)!);
+      expect((page.width, page.height), (upright.width, upright.height), reason: '$way');
+      final stored = img.decodeJpg(file(page.file).readAsBytesSync())!;
+      for (final (x, y) in const [(4, 4), (27, 4), (4, 27), (27, 27)]) {
+        final at = (x * upright.width ~/ 32, y * upright.height ~/ 32);
+        expect(stored.getPixel(at.$1, at.$2).r, closeTo(upright.getPixel(at.$1, at.$2).r, 12), reason: '$way $at');
+      }
+    }
+  });
+
+  test('a very large picture is opened smaller, in the same shape', () async {
+    final huge = img.encodePng(img.Image(width: 6000, height: 4000, format: img.Format.uint1, numChannels: 1));
+    final opened = await openPixels(huge);
+    expect((opened.width, opened.height), (4899, 3266));
+    final small = await openPixels(huge, longest: 300);
+    expect((small.width, small.height), (300, 200));
   });
 
   test('without any readable list, scans are recovered from the page images', () async {

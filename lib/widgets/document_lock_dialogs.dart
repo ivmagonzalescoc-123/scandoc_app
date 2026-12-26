@@ -5,6 +5,7 @@ import '../checks.dart';
 import '../models.dart';
 import '../state/documents_store.dart';
 import 'common.dart';
+import 'document_actions.dart';
 
 // Documents with a password: asking for it, setting it and taking it off.
 
@@ -30,6 +31,23 @@ Future<void> withDocument(
     final now = store.byId(doc.id);
     if (now != null && context.mounted) await action(now);
   });
+}
+
+/// Like [withDocument], for several at once. It asks for all passwords first,
+/// and does nothing if one of the documents stays locked.
+Future<void> withDocuments(
+  BuildContext context,
+  List<ScanDocument> docs,
+  Future<void> Function(List<ScanDocument> docs) action,
+) {
+  final open = <ScanDocument>[];
+  Future<void> next() => open.length == docs.length
+      ? action(open)
+      : withDocument(context, docs[open.length], (doc) {
+          open.add(doc);
+          return next();
+        });
+  return next();
 }
 
 /// Asks for a new password, and locks the document with it.
@@ -60,6 +78,67 @@ Future<void> lockDocument(BuildContext context, ScanDocument doc) async {
   }
 }
 
+/// Asks for one new password, and locks several documents with it. Those that
+/// have a password already keep that one. Gives back the documents that are not
+/// locked after this, or null if nothing happened.
+Future<Set<String>?> lockDocuments(BuildContext context, List<ScanDocument> docs) async {
+  final store = context.read<DocumentsStore>();
+  final open = [for (final doc in docs) if (doc.lock == null) doc];
+  if (open.isEmpty) {
+    showMessage(context, 'Locked already', 'These documents have a password already.');
+    return null;
+  }
+  final others = docs.length - open.length;
+  final password = await showDialog<String>(
+    context: context,
+    builder: (_) => NewPasswordDialog<String>(
+      title: 'Lock ${countDocuments(open.length)}',
+      text: 'They all get this password. ScanDoc asks for it every time one of them is opened, and PDFs you save or '
+          'share get it too.${others == 0 ? '' : ' ${countDocuments(others)} with a password already '
+              '${others == 1 ? 'keeps' : 'keep'} it.'}',
+      warning: 'If you forget it, nobody can open these documents again, not even ScanDoc. Write it down.',
+      actions: const [('Lock', _asItIs)],
+    ),
+  );
+  if (password == null || !context.mounted) return null;
+  final left = {for (final doc in open) doc.id};
+  Object? problem;
+  try {
+    await withSteps(context, 'Locking…', canStop: true, (say) async {
+      for (final (i, doc) in open.indexed) {
+        final label = '${i + 1} of ${open.length}: Locking…';
+        say(label);
+        await store.use(
+          doc.id,
+          () => store.lock(
+            doc.id,
+            password,
+            // Stops before the next document, never in the middle of one.
+            onFiles: _percent((text) {
+              try {
+                say(text);
+              } on Stopped {
+                return;
+              }
+            }, label),
+          ),
+        );
+        left.remove(doc.id);
+      }
+    });
+  } catch (e) {
+    problem = e;
+  }
+  if (!context.mounted) return left;
+  final result = '${countDocuments(open.length - left.length)} locked';
+  if (problem != null && problem is! Stopped) {
+    showMessage(context, 'Could not lock all documents', '$result. The others are as they were.\n\n$problem');
+  } else if (left.length < open.length) {
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(result)));
+  }
+  return left;
+}
+
 String _asItIs(String password) => password;
 
 /// Asks first, then takes the password off an open document.
@@ -81,14 +160,19 @@ Future<void> removeDocumentLock(BuildContext context, ScanDocument doc) async {
 
 /// Only a PDF can have a password. Asks before anything else leaves a locked
 /// document.
-Future<bool> confirmUnprotected(BuildContext context, ScanDocument doc) async =>
-    doc.lock == null ||
-    await confirm(
-      context,
-      title: 'Without the password',
-      body: 'Only PDFs keep the password of this document. Anyone who gets this can read it.',
-      action: 'Continue',
-    );
+Future<bool> confirmUnprotected(BuildContext context, List<ScanDocument> docs) async {
+  final locked = [for (final doc in docs) if (doc.lock != null) doc];
+  if (locked.isEmpty) return true;
+  return confirm(
+    context,
+    title: 'Without the password',
+    body: docs.length == 1
+        ? 'Only PDFs keep the password of this document. Anyone who gets this can read it.'
+        : 'Only PDFs keep a password, and ${locked.length == 1 ? '“${locked.single.name}” is' : '${locked.length} of '
+            'these documents are'} locked. Anyone who gets these files can read them.',
+    action: 'Continue',
+  );
+}
 
 void Function(int done, int total) _percent(void Function(String label) say, String label) =>
     (done, total) => say('$label ${done * 100 ~/ total}%');

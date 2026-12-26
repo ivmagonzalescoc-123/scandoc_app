@@ -64,8 +64,7 @@ void paintStamps(Canvas canvas, Size size, Stamps stamps, {required int page, re
 /// The page upright as a JPEG picture, with its watermark and number. A picture
 /// has no paper around it, so they are placed on the scan itself.
 Future<Uint8List> stampedPicture(ScanDocument doc, ScanPage page, Uint8List image) async {
-  final codec = await ui.instantiateImageCodec(image);
-  final source = (await codec.getNextFrame()).image;
+  final source = await openImage(image);
   final sideways = page.rotation == 90 || page.rotation == 270;
   final width = sideways ? source.height : source.width, height = sideways ? source.width : source.height;
   final layout = layoutPage(page, doc.pageSize, doc.orientation);
@@ -86,6 +85,5 @@ Future<Uint8List> stampedPicture(ScanDocument doc, ScanPage page, Uint8List imag
   picture.dispose();
   source.dispose();
   result.dispose();
-  codec.dispose();
   return Storage.encodeJpeg(pixels, width, height);
 }

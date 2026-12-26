@@ -9,9 +9,11 @@ import '../state/documents_store.dart';
 import '../state/membership_store.dart';
 import '../widgets/common.dart';
 import '../widgets/document_actions.dart';
+import 'introduction_screen.dart';
 import 'login_activity_screen.dart';
 import 'password_screen.dart';
 import 'terms_screen.dart';
+import 'trash_screen.dart';
 
 /// How the app works, and the security of the account. Who someone is and what
 /// they paid for is under Profile.
@@ -45,7 +47,8 @@ class SettingsTab extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final membership = context.watch<MembershipStore>();
-    final docs = context.watch<DocumentsStore>().documents;
+    final store = context.watch<DocumentsStore>();
+    final docs = store.documents, trash = store.trash;
     final pages = docs.fold<int>(0, (sum, d) => sum + d.pageCount);
     final limited = membership.limitsPages;
     void open(Widget screen) => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => screen));
@@ -105,6 +108,14 @@ class SettingsTab extends StatelessWidget {
             child: Column(
               children: [
                 ListTile(
+                  leading: const Icon(Icons.slideshow_outlined),
+                  title: const Text('Introduction'),
+                  subtitle: const Text('The three pages from the first time'),
+                  trailing: const Icon(Icons.chevron_right),
+                  onTap: () => open(const IntroductionScreen()),
+                ),
+                const Divider(height: 1),
+                ListTile(
                   leading: const Icon(Icons.gavel_outlined),
                   title: const Text('Terms and Privacy Policy'),
                   trailing: const Icon(Icons.chevron_right),
@@ -114,7 +125,19 @@ class SettingsTab extends StatelessWidget {
                 ListTile(
                   leading: const Icon(Icons.folder_outlined),
                   title: const Text('On this phone'),
-                  subtitle: Text('${docs.length} ${docs.length == 1 ? 'document' : 'documents'}, ${countPages(pages)}'),
+                  subtitle: Text('${countDocuments(docs.length)}, ${countPages(pages)}'),
+                ),
+                const Divider(height: 1),
+                ListTile(
+                  leading: const Icon(Icons.delete_outline),
+                  title: const Text('Trash'),
+                  subtitle: Text(
+                    trash.isEmpty
+                        ? 'Deleted documents stay here for ${DocumentsStore.trashDays} days'
+                        : '${countDocuments(trash.length)} you can put back',
+                  ),
+                  trailing: const Icon(Icons.chevron_right),
+                  onTap: () => open(const TrashScreen()),
                 ),
                 if (membership.appVersion.isNotEmpty) ...[
                   const Divider(height: 1),

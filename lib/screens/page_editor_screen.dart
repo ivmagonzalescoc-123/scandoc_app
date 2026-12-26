@@ -12,11 +12,12 @@ import '../state/membership_store.dart';
 import '../theme.dart';
 import '../widgets/common.dart';
 import '../widgets/document_actions.dart';
-import '../widgets/filter_strip.dart';
+import '../widgets/filter_picker.dart';
 import '../widgets/glass.dart';
 import '../widgets/page_actions.dart';
 import '../widgets/page_compare.dart';
 import '../widgets/page_grid.dart';
+import '../widgets/tool_button.dart';
 import 'crop_screen.dart';
 import 'markup_screen.dart';
 
@@ -438,7 +439,7 @@ class _PageEditorScreenState extends State<PageEditorScreen> with TickerProvider
               _selected.clear();
               if (!every) _selected.addAll(doc.pages.map((p) => p.id));
             }),
-            child: Text(every ? 'Select none' : 'Select all'),
+            child: Text(every ? 'Unselect all' : 'Select all'),
           )
         else ...[
           if (doc.pages.isNotEmpty)
@@ -481,27 +482,27 @@ class _PageEditorScreenState extends State<PageEditorScreen> with TickerProvider
           child: _selecting
               ? Row(
                   children: [
-                    _ToolButton(Icons.auto_fix_high, 'Filter', some ? () => filterPages(context, doc, selected) : null),
-                    _ToolButton(Icons.rotate_right, 'Rotate', some ? () => _store.rotatePages(doc.id, selected) : null),
-                    _ToolButton(
+                    ToolButton(Icons.auto_fix_high, 'Filter', some ? () => filterPages(context, doc, selected) : null),
+                    ToolButton(Icons.rotate_right, 'Rotate', some ? () => _store.rotatePages(doc.id, selected) : null),
+                    ToolButton(
                       Icons.chevron_left,
                       'Earlier',
                       premium('Moving pages', () => _store.movePages(doc.id, selected, -1)),
                       locked: !fullAccess,
                     ),
-                    _ToolButton(
+                    ToolButton(
                       Icons.chevron_right,
                       'Later',
                       premium('Moving pages', () => _store.movePages(doc.id, selected, 1)),
                       locked: !fullAccess,
                     ),
-                    _ToolButton(
+                    ToolButton(
                       Icons.content_cut,
                       'Cut',
                       premium('Cutting pages', () => cutPages(context, doc, selected)),
                       locked: !fullAccess,
                     ),
-                    _ToolButton(
+                    ToolButton(
                       Icons.delete_outline,
                       'Delete',
                       some ? () => _deleteSelected(doc, selected) : null,
@@ -639,7 +640,12 @@ class _PageEditorScreenState extends State<PageEditorScreen> with TickerProvider
                       onChanged: (v) => setState(() => _all = v),
                     ),
                   if (_panel == _Panel.filters)
-                    FilterStrip(page: page, fullAccess: fullAccess, onPick: (f) => _filter(doc, page, f)),
+                    FilterPicker(
+                      page: page,
+                      selected: page.edits.filter,
+                      fullAccess: fullAccess,
+                      onPick: (f) => _filter(doc, page, f),
+                    ),
                   if (_panel == _Panel.adjust) _adjust(doc, page),
                   _tools(doc, page, fullAccess),
                 ],
@@ -724,81 +730,29 @@ class _PageEditorScreenState extends State<PageEditorScreen> with TickerProvider
     final canMark = fullAccess || doc.markupUnlocked;
     return Row(
       children: [
-        _ToolButton(
+        ToolButton(
           Icons.auto_fix_high,
           'Filters',
           () => show(_Panel.filters),
           active: _panel == _Panel.filters,
         ),
-        _ToolButton(
+        ToolButton(
           Icons.tune,
           'Adjust',
           () => requirePremium(context, 'Adjusting light', () => show(_Panel.adjust)),
           active: _panel == _Panel.adjust,
           locked: !fullAccess,
         ),
-        _ToolButton(Icons.crop, 'Crop', () => _crop(doc, page)),
-        _ToolButton(
+        ToolButton(Icons.crop, 'Crop', () => _crop(doc, page)),
+        ToolButton(
           Icons.rotate_right,
           'Rotate',
           () => _store.rotatePages(doc.id, _targets(doc, page).toSet()),
         ),
-        _ToolButton(Icons.edit_outlined, 'Draw', () => _markup(doc, page, sign: false), locked: !canMark),
-        _ToolButton(Icons.draw_outlined, 'Sign', () => _markup(doc, page, sign: true), locked: !canMark),
-        _ToolButton(Icons.delete_outline, 'Delete', () => _delete(doc, page)),
+        ToolButton(Icons.edit_outlined, 'Draw', () => _markup(doc, page, sign: false), locked: !canMark),
+        ToolButton(Icons.draw_outlined, 'Sign', () => _markup(doc, page, sign: true), locked: !canMark),
+        ToolButton(Icons.delete_outline, 'Delete', () => _delete(doc, page)),
       ],
-    );
-  }
-}
-
-class _ToolButton extends StatelessWidget {
-  const _ToolButton(
-    this.icon,
-    this.label,
-    this.onTap, {
-    this.active = false,
-    this.locked = false,
-    this.danger = false,
-  });
-
-  final IconData icon;
-  final String label;
-  final VoidCallback? onTap;
-  final bool active, locked, danger;
-
-  @override
-  Widget build(BuildContext context) {
-    final color = onTap == null
-        ? Colors.white38
-        : active
-            ? Brand.beam
-            : danger
-                ? Theme.of(context).colorScheme.error
-                : Colors.white;
-    return Expanded(
-      child: InkWell(
-        onTap: onTap,
-        child: Padding(
-          padding: const EdgeInsets.symmetric(vertical: 10),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Stack(
-                clipBehavior: Clip.none,
-                children: [
-                  Icon(icon, color: color),
-                  if (locked) const Positioned(top: -5, right: -8, child: PremiumLock()),
-                ],
-              ),
-              const SizedBox(height: 4),
-              FittedBox(
-                fit: BoxFit.scaleDown,
-                child: Text(label, style: TextStyle(fontSize: 11, color: color)),
-              ),
-            ],
-          ),
-        ),
-      ),
     );
   }
 }

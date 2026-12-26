@@ -24,6 +24,10 @@ class Storage {
 
   Future<void> _lastSave = Future.value();
 
+  /// How each document is written in the list. A document never changes itself:
+  /// every change makes a new one, so a save only has to write those.
+  final _written = Expando<String>();
+
   static Future<Storage> open() async => Storage(await getApplicationDocumentsDirectory());
 
   File resolve(String relativePath) => File('${root.path}/$relativePath');
@@ -76,12 +80,18 @@ class Storage {
 
   Future<List<ScanDocument>?> _tryRead(File file) async {
     try {
-      final data = jsonDecode(utf8.decode(await file.readAsBytes())) as List;
-      return data.map((d) => ScanDocument.fromJson(d as Map<String, dynamic>)).toList();
+      return await _read(file.path);
     } catch (_) {
       return null;
     }
   }
+
+  /// In the background, so that a long list doesn't hold up the animation that
+  /// opens the app.
+  static Future<List<ScanDocument>> _read(String path) => Isolate.run(() {
+        final data = jsonDecode(utf8.decode(File(path).readAsBytesSync())) as List;
+        return [for (final d in data) ScanDocument.fromJson(d as Map<String, dynamic>)];
+      });
 
   /// Last resort: puts every page image still on the device into one document.
   Future<List<ScanDocument>> _rebuildFromPages() async {
@@ -109,7 +119,7 @@ class Storage {
   /// Saves run one at a time, in the order they were asked for, because they
   /// share the same temp file. The previous list is kept as a backup.
   Future<void> saveDocuments(List<ScanDocument> docs) {
-    final json = jsonEncode(docs.map((d) => d.toJson()).toList());
+    final json = '[${docs.map((d) => _written[d] ??= jsonEncode(d.toJson())).join(',')}]';
     final save = _lastSave.then((_) async {
       await _tmp.writeAsString(json, flush: true);
       if (await _index.exists()) await _index.rename(_backup.path);
@@ -124,21 +134,17 @@ class Storage {
   Future<ScanPage> storePageImage(String sourcePath) async {
     final bytes = await File(sourcePath).readAsBytes();
     if (bytes.length > 3 && bytes[0] == 0x89 && bytes[1] == 0x50) return storePageBytes(bytes, 'png');
-    if (bytes.length > 3 && bytes[0] == 0xFF && bytes[1] == 0xD8) {
-      return storePageBytes(await _upright(bytes), 'jpg');
+    if (bytes.length > 3 && bytes[0] == 0xFF && bytes[1] == 0xD8 && await _isUpright(bytes)) {
+      return storePageBytes(bytes, 'jpg');
     }
-    // HEIC, WebP and so on: let the phone decode it, then keep a JPEG.
-    final codec = await ui.instantiateImageCodec(bytes);
-    final image = (await codec.getNextFrame()).image;
-    final (width, height) = (image.width, image.height);
-    final pixels = (await image.toByteData())!;
-    image.dispose();
-    codec.dispose();
-    return storePageBytes(await encodeJpeg(pixels, width, height), 'jpg');
+    // Sideways, HEIC, WebP and so on: let the phone open it, then keep a JPEG.
+    // Every later step then agrees on which way is up.
+    final photo = await openPixels(bytes);
+    return storePageBytes(await encodeJpeg(photo.rgba, photo.width, photo.height), 'jpg');
   }
 
   // Static, so the isolates don't try to copy the whole Storage object.
-  static Future<Uint8List> _upright(Uint8List bytes) => Isolate.run(() => uprightJpeg(bytes));
+  static Future<bool> _isUpright(Uint8List jpeg) => Isolate.run(() => isUpright(jpeg));
 
   static Future<Uint8List> encodeJpeg(ByteData rgba, int width, int height) => Isolate.run(
         () => img.encodeJpg(
@@ -198,6 +204,42 @@ class Storage {
     buffer.dispose();
     return size;
   }
+}
+
+/// The largest photos take more memory than some phones have. This is 400 dpi on
+/// A4, and more than a photo of 12 megapixels.
+const _mostPixels = 16000000;
+
+/// Opens a picture upright, with the phone itself. It is made smaller on the way
+/// if it has sides over [longest], or is too large for the phone.
+Future<ui.Image> openImage(Uint8List picture, {int? longest}) async {
+  var side = 0;
+  final codec = await ui.instantiateImageCodecWithSize(
+    await ui.ImmutableBuffer.fromUint8List(picture),
+    getTargetSize: (width, height) {
+      var scale = min(1.0, sqrt(_mostPixels / width / height));
+      if (longest != null) scale = min(scale, longest / max(width, height));
+      final (w, h) = (max(1, (width * scale).round()), max(1, (height * scale).round()));
+      side = max(w, h);
+      return ui.TargetImageSize(width: w, height: h);
+    },
+  );
+  final image = (await codec.getNextFrame()).image;
+  codec.dispose();
+  // Flutter squeezes a side that is longer than the phone's graphics allow.
+  final held = max(image.width, image.height);
+  if (held >= side) return image;
+  image.dispose();
+  return openImage(picture, longest: held);
+}
+
+/// The same, for work on an isolate, which can't open pictures this way.
+Future<Pixels> openPixels(Uint8List picture, {int? longest}) async {
+  final image = await openImage(picture, longest: longest);
+  final (width, height) = (image.width, image.height);
+  final rgba = (await image.toByteData())!;
+  image.dispose();
+  return (rgba: rgba, width: width, height: height);
 }
 
 final _random = Random();

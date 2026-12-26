@@ -196,7 +196,7 @@ class _AddPagesScreenState extends State<AddPagesScreen> {
                               ? source.skipped.addAll(Iterable.generate(source.previews.length))
                               : source.skipped.clear();
                         }),
-                        child: Text(source.skipped.isEmpty ? 'Select none' : 'Select all'),
+                        child: Text(source.skipped.isEmpty ? 'Unselect all' : 'Select all'),
                       ),
                   ],
                 ),

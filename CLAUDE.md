@@ -9,12 +9,14 @@ something is finished. How things work is in [README.md](README.md) and in `../s
 - The API is live at `https://scandoc-api-x4a4.onrender.com` (Render, database on TiDB Cloud). Every push to its `main`
   goes live and runs the migrations.
 - ScanDoc is a **beta, shared as an Android APK only**. It is not in any app store.
-- Newest APK: `build/app/outputs/flutter-apk/ScanDoc-beta.apk`, version 0.5.1+9, built on December 26, 2026, with test ads,
-  signed with the debug key of Ivan's PC. The API it
-  needs is live; version 0.5 needed no change there.
+- Newest APK: `build/app/outputs/flutter-apk/ScanDoc-beta.apk`, version 0.6.0+13, built on December 26, 2026, with test ads,
+  signed with the debug key of Ivan's PC. The API it needs is live; versions 0.5 and 0.6 needed no change there.
 
 ## Decided
 
+- **The main objective is a user-centric and interactive design** (Ivan, December 26, 2026). So: show what something will do before it is
+  done (a preview, not a list of names), let people undo it, answer every tap at once, and use plain words with few choices. **It must not
+  make the app slower** (same day): measure what works on many documents or whole pictures.
 - **Keep Unity's test ads during the beta** (December 24, 2026). Unity's terms forbid real ads for beta testers, and clicks
   in an app that isn't live can get the project disabled: https://docs.unity.com/ads/en-us/manual/FAQ. Don't load real
   ads while testing.
@@ -27,16 +29,29 @@ something is finished. How things work is in [README.md](README.md) and in `../s
 - A closed banner comes back when the app is opened again or someone logs in (Ivan's wish, December 25, 2026).
 - Drawing and signing are Premium, or one ad per document.
 - **A PDF password, page numbers and someone's own watermark are free. ID photos are Premium. Translating is Premium, or one ad per
-  document** (Ivan's wish, December 26, 2026; "ads for one" was read as one document, like signing).
+  document** (Ivan's wish, December 26, 2026).
 - **A signature must look like real ink**: sharp, thin and wide, ending in a point, never an even line with round ends. Turning the screen
-  sideways is a choice, with a button (Ivan's wish, December 26, 2026).
-- **A document can be locked with a password, and its PDFs get the same one** (Ivan's wish, December 26, 2026). It is free, because Ivan
-  didn't say. Nobody can get a forgotten password back. It locks again when someone leaves the document or ScanDoc starts again, not
-  when they only switch to another app.
+  sideways is a choice, with a button (Ivan's wish, December 26, 2026). On the page it can be turned to any angle with two fingers.
+- **A document can be locked with a password, and its PDFs get the same one** (Ivan's wish, December 26, 2026). It is free. Nobody can get
+  a forgotten password back. It locks again when someone leaves the document or ScanDoc starts again, not when they only switch to
+  another app.
 - **The home page has a clip, and opening the app an animation** (Ivan's wish, December 26, 2026). The clip must not look like a video,
-  the icon itself is the loading, and neither may make the app less smooth. The name at the top has the two colors of Ivan's brand
-  guide, without a background. The guide also has fonts and colors for the rest of the app, which Ivan didn't ask for.
-- Edited pages can be compared with their original, live (Ivan's wish, December 26, 2026). It is free, because Ivan didn't say.
+  the icon itself is the loading, and neither may make the app less smooth. At its end the clip shows "Cloud" and "Copy link", which
+  ScanDoc doesn't have: Ivan leaves that as it is for now.
+- **First-timers see three pages before the home page** (Ivan's wish, December 26, 2026): Next, Next, Get started. People who already have
+  documents or an account on the phone don't get them, but can open them under Settings > Introduction. A list of features as an
+  advertisement belongs in the chat, not in the app.
+- The name at the top has the two colors of Ivan's brand guide, without a background. The guide also has fonts and colors for the rest
+  of the app. They aren't used, and it isn't clear yet if Ivan wants that.
+- Edited pages can be compared with their original, live (Ivan's wish, December 26, 2026). It is free.
+- **Holding a document in the list selects it; only the three dots open its menu** (Ivan's wish, December 26, 2026). Several can be saved,
+  shared, merged or deleted together. Merging is Premium, like joining PDFs; the rest is free. Several PDFs go to Downloads > ScanDoc
+  without a window for each.
+- **Several documents can also be printed, put in one ZIP file, renamed with numbers, locked with one password, and get the same
+  filter, watermark and page numbers. There are folders, and a trash that keeps deleted documents for 30 days** (Ivan's wish, December
+  26, 2026). All of it is free, except Word, PowerPoint and the Premium filters.
+- ScanDoc shows no prompts for the camera or files, because it doesn't ask for either: Google's scanner has the camera, and Android's own
+  window gives it only the files someone chooses. Ivan decided to leave it that way (December 26, 2026).
 - Sign-up codes are sent from a Gmail account through the Gmail API. It is not "Continue with Google".
 - A forgotten password is reset with a code by email too (Ivan's wish, December 25, 2026). This also works for staff, so the
   email of every admin must be a real mailbox that only they can open.
@@ -52,7 +67,7 @@ something is finished. How things work is in [README.md](README.md) and in `../s
 - Admin screens must be easy for first-time moderators: plain words, few choices, members and staff apart.
 - **Editing is one page at a time, in full** (Ivan's wish, December 24, 2026): Edit never starts with selecting pages.
   Selecting is for the view of all pages, by holding one.
-- No cloud sharing of PDFs. Files stay on the phone.
+- No cloud sharing of PDFs, and no "Copy link" for now (Ivan, December 26, 2026). Files stay on the phone.
 - **One scan stops at 50 pages. Premium can turn that off** under Settings (Ivan's wish, December 25, 2026), after a warning with
   a countdown of 10 seconds. Ivan needs it for a capstone of more than 160 pages.
 - Profile only shows who someone is and their Premium. Password, login activity, terms, the page limit and logging out are
@@ -66,7 +81,8 @@ something is finished. How things work is in [README.md](README.md) and in `../s
 
 ### 1. Try it on a real phone (Ivan)
 
-The automated tests pass, but none of this has been tried on a phone yet:
+The automated tests pass. Ivan started trying version 0.5.1 on a phone on December 26, 2026, and found that a signature couldn't be turned
+with two fingers (done in 0.5.2). The rest hasn't been reported as tried yet:
 
 - [ ] Sign up with a new email: the code arrives, then the welcome animation. If no code is asked for,
       `GOOGLE_REFRESH_TOKEN` is missing in Render. For other errors, look at Render's logs.
@@ -81,6 +97,11 @@ The automated tests pass, but none of this has been tried on a phone yet:
 - [ ] Import a PDF and tap Sign at the top: choose a page, place the signature, save the PDF
 - [ ] Sign upright, then with Turn, also on a tablet: the lines follow the finger without delay and look like ink. Try all four line types,
       size, opacity, Undo and Clear. The app is upright again afterwards. With a stylus, pressing harder makes a wider line
+- [ ] Turn a signature on the page with two fingers: it follows at once, stays straight when you only pinch, and gives a small vibration
+      when it is straight again. Save it, and look at the PDF
+- [ ] Edit a page and tap a filter, crop it, change the light, sign it: each takes about a second, also for a large photo, and the colors
+      are as before. Since 0.6 the phone itself opens every picture (`openImage`), which is new. Also import photos that were taken with
+      the phone upright and sideways: they stand the right way up
 - [ ] Edit a page and tap Compare: slide, side by side and Changes. Choose another filter while it is open
 - [ ] Save a PDF with a password, and open it on the phone and on a PC. It asks for the password, and refuses a wrong one
 - [ ] Watermark and page numbers: try some looks, save the PDF, and compare it with the preview
@@ -107,7 +128,20 @@ The automated tests pass, but none of this has been tried on a phone yet:
 - [ ] On a 90 or 120 Hz phone, scrolling is smoother than before. Developer options > "Show refresh rate" shows the number
 - [ ] Open the app on a phone with Android 11 or older, and on one with 12 or newer: the page of the icon stays in its place when the
       animation takes over, without a flash
+- [ ] Settings > Introduction: the three pages move smoothly, also when swiping. On a phone that never had ScanDoc they come before the
+      home page, and only the first time
 - [ ] The clip on the home page blends with its card, and scrolling stays smooth while it plays. On a slow phone it becomes a picture
+- [ ] Hold a document in the list: it is selected, and the three dots still open the menu. Try Select all, Unselect all, X and the phone's
+      back button. The list doesn't jump when it starts
+- [ ] Select several and save them as PDF: they are in Downloads > ScanDoc, and "Show" opens that folder. This is new code
+      (`download` in `MainActivity.kt`), so also try it on Android 9 or older if possible. Tap Stop while it is busy: the others stay selected
+- [ ] Share several as PDF, as pictures and as one ZIP file, for example to Messenger and Gmail. Merge some, with a locked one among them
+- [ ] Select several > More > Print: Android's print window shows all pages. "Save as PDF" is enough to try it without a printer. This is
+      new code (`printFile` in `MainActivity.kt`)
+- [ ] Select several > More: Rename, Lock with a password, Watermark and page numbers, Filter. Undo each of them, except the password. The
+      small pictures of the filters are there within a second. Save some as Word
+- [ ] Move documents to a new folder, open it above the list, scan something while it is open, then rename and remove the folder
+- [ ] Delete some, tap Undo. Delete them again and put them back from the trash, beside "Recent documents" or under Settings
 - [ ] Lock a document with a password. Try a wrong one, open it, sign a page and leave: everything is there the next time. Stop ScanDoc
       while it is open: after starting again it asks for the password
 - [ ] Save a PDF of a locked document and open it on a PC: it asks for the same password
@@ -142,22 +176,31 @@ ID, so phone blocks stop working, and testers must uninstall once, which deletes
 - **Real push notifications**, which also show while the app is closed. Needs a free Firebase project from Ivan:
   `google-services.json` in the app, and a service account key in Render. Notifications and memos now only show when the app is
   opened.
+- **Google Drive with people's own account, and "Copy link"** (Ivan asked on December 26, 2026, not decided). It would be free for Ivan:
+  the files use the person's own space, and the Drive API costs nothing on its Standard Tier. Nobody would have to log in to ScanDoc
+  with Google: the app asks for access when someone first taps it (`AuthorizationClient`, scope `drive.file`, so only the files ScanDoc
+  made). The files go from the phone straight to Google, so the API only gets the new version of the terms. It needs a Google Cloud
+  project, best its own (the one for the codes uses a sensitive Gmail scope), tied to the app ID and the signing key (so best after the
+  new key), and "In production" (in testing it's 100 people at most, who log in again every 7 days). To show ScanDoc's name and logo on
+  its screen, Google wants a website with a privacy policy on Ivan's own domain. Until then people can choose Drive when they save a PDF,
+  or under Share.
 - Suggested for Settings on December 25, 2026, not decided yet: a backup file people save themselves (best before the new signing
   key, which deletes scans), PDF size (small, normal, best), an app lock, and logging out other phones.
 - Online payments. `POST /api/subscription` gives Premium without payment on a local server only, and answers 503 online.
-- From the comparison with other scanner apps (December 26, 2026), not decided yet: search, sorting and folders for documents (suggested
-  first).
+- From the comparison with other scanner apps (December 26, 2026), not decided yet: search and sorting for documents (suggested first).
 - An app store's description must say that Google Translate is used (Google's rule).
 
 ## Build the beta APK
 
-Raise `version` in `pubspec.yaml` first. It takes 3 to 12 minutes.
+Raise `version` in `pubspec.yaml` first. It takes 3 to 16 minutes, the longest when the PC is low on memory. The line "Failed connecting
+to the daemon" in its output is then normal: it goes on without that helper.
 
 ```
 flutter build apk --release --obfuscate --split-debug-info=build/symbols --target-platform android-arm,android-arm64 --dart-define=API_URL=https://scandoc-api-x4a4.onrender.com/api --dart-define=UNITY_TEST_MODE=true
 ```
 
-Then copy `app-release.apk` to `ScanDoc-beta.apk` in the same folder. If the API changed too, put the API live first.
+Then copy `app-release.apk` to `ScanDoc-beta.apk` in the same folder. If the API changed too, put the API live first. Only the version
+before it is kept beside it, now `ScanDoc-beta-0.5.4.apk`: Ivan had the older ones deleted on December 26, 2026.
 
 The APK only gets the libraries for the devices in `--target-platform`, and they are packed (both in `android/app/build.gradle.kts`).
 Without that, version 0.5 is 150 MB instead of 56. A build needs about 3 GB of free space on C:.

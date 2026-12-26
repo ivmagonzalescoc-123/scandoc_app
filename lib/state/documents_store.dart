@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:io';
 import 'dart:isolate';
 
 import 'package:flutter/foundation.dart';
@@ -28,11 +29,26 @@ class _Opened {
 class DocumentsStore extends ChangeNotifier {
   DocumentsStore(this.storage, this._docs);
 
+  /// How long deleted documents can be put back.
+  static const trashDays = 30;
+
   final Storage storage;
+
+  /// Also those in the trash.
   List<ScanDocument> _docs;
 
-  List<ScanDocument> get documents => List.unmodifiable(_docs);
+  /// Without those in the trash. The newest comes first.
+  List<ScanDocument> get documents => List.unmodifiable(_docs.where((d) => d.deletedAt == null));
 
+  /// The deleted documents, the last one first.
+  List<ScanDocument> get trash =>
+      _docs.where((d) => d.deletedAt != null).toList()..sort((a, b) => b.deletedAt!.compareTo(a.deletedAt!));
+
+  /// The names of all folders, from A to Z.
+  List<String> get folders => {for (final d in documents) ?d.folder}.toList()
+    ..sort((a, b) => a.toLowerCase().compareTo(b.toLowerCase()));
+
+  /// Finds a document, also in the trash.
   ScanDocument? byId(String id) {
     for (final d in _docs) {
       if (d.id == id) return d;
@@ -48,6 +64,7 @@ class DocumentsStore extends ChangeNotifier {
         if (doc.lock != null) await store._clean(doc.files, doc.lock);
       }
     }).ignore();
+    store.clearOldTrash().ignore();
     return store;
   }
 
@@ -60,8 +77,10 @@ class DocumentsStore extends ChangeNotifier {
     await storage.saveDocuments(_docs);
   }
 
-  Future<void> _update(String id, ScanDocument Function(ScanDocument d) change) =>
-      _commit([for (final d in _docs) d.id == id ? change(d) : d]);
+  Future<void> _update(String id, ScanDocument Function(ScanDocument d) change) => _updateAll({id}, change);
+
+  Future<void> _updateAll(Set<String> ids, ScanDocument Function(ScanDocument d) change) =>
+      _commit([for (final d in _docs) ids.contains(d.id) ? change(d) : d]);
 
   /// Deletes page files no remaining document uses, also those sealed with [lock].
   Future<void> _deleteOrphans(Iterable<ScanPage> removed, [DocumentLock? lock]) =>
@@ -295,10 +314,14 @@ class DocumentsStore extends ChangeNotifier {
   }
 
   /// Corners of the paper on the page's original image, or null if unclear.
-  Future<List<double>?> detectCorners(ScanPage page) => _detect(storage.resolve(page.original).path);
+  Future<List<double>?> detectCorners(ScanPage page) async =>
+      _detect(await _open(storage.resolve(page.original).path, longest: 1440));
 
-  Future<Map<PageFilter, Uint8List>> filterPreviews(ScanPage page) =>
-      _previews(storage.resolve(page.original).path, page.edits);
+  /// What every filter does to a page, in pictures of [side] pixels high or
+  /// wide.
+  Future<Map<PageFilter, Uint8List>> filterPreviews(ScanPage page, {required int side}) async =>
+      // Not smaller, because after cropping only a part of it is left.
+      _previews(await _open(storage.resolve(page.original).path, longest: side * 3), page.edits, side);
 
   /// The page image with every edit except its marks, to draw on.
   Future<Uint8List> pageWithoutMarks(ScanPage page) async {
@@ -322,12 +345,22 @@ class DocumentsStore extends ChangeNotifier {
   // Static, so the isolates don't try to copy the whole store.
   static Future<PageChanges> _findChanges(Uint8List before, String path) =>
       Isolate.run(() => findChangesFile(before, path));
-  static Future<List<double>?> _detect(String path) => Isolate.run(() => detectDocumentFile(path));
-  static Future<Rendered> _render(String path, PageEdits edits) => Isolate.run(() => renderEditsFile(path, edits));
-  static Future<Uint8List> _compose(List<String> paths) => Isolate.run(() => composeCardFiles(paths));
-  static Future<double?> _fold(String path) => Isolate.run(() => findFoldFile(path));
-  static Future<Map<PageFilter, Uint8List>> _previews(String path, PageEdits edits) =>
-      Isolate.run(() => filterPreviewsFile(path, edits));
+  static Future<List<double>?> _detect(Pixels photo) => Isolate.run(() => detectDocumentIn(photo));
+  static Future<Rendered> _edit(Pixels original, PageEdits edits) => Isolate.run(() => renderEdits(original, edits));
+  static Future<Uint8List> _compose(List<Pixels> sides) => Isolate.run(() => composeCard(sides));
+  static Future<double?> _fold(Pixels photo) => Isolate.run(() => findFoldIn(photo));
+  static Future<Map<PageFilter, Uint8List>> _previews(Pixels original, PageEdits edits, int side) =>
+      Isolate.run(() => renderFilterPreviews(original, edits, maxSide: side));
+
+  /// Everything but the marks, which are drawn on the result.
+  static Future<Rendered> _render(String path, PageEdits edits) async {
+    // What is left after cropping should still be sharp.
+    final longest = maxEditedSide * (edits.corners == null ? 1 : 2);
+    return _edit(await _open(path, longest: longest), edits);
+  }
+
+  static Future<Pixels> _open(String path, {required int longest}) async =>
+      openPixels(await File(path).readAsBytes(), longest: longest);
 
   ScanPage? _page(String docId, String pageId) => byId(docId)?.pages.where((p) => p.id == pageId).firstOrNull;
 
@@ -339,10 +372,16 @@ class DocumentsStore extends ChangeNotifier {
       file = page.original;
       (width, height) = await storage.imageSize(file);
     } else {
-      final result = await _render(storage.resolve(page.original).path, edits);
-      file = await storage.storeEdited(
-        edits.marks.isEmpty ? result.bytes : await burnMarks(result.bytes, edits.marks),
-      );
+      final original = storage.resolve(page.original);
+      final Rendered result;
+      if (edits.withMarks(const []).isNone) {
+        // A page that is only drawn on or signed stays as sharp as it was.
+        result = await burnMarks(await original.readAsBytes(), edits.marks);
+      } else {
+        final clean = await _render(original.path, edits);
+        result = edits.marks.isEmpty ? clean : await burnMarks(clean.bytes, edits.marks);
+      }
+      file = await storage.storeEdited(result.bytes);
       (width, height) = (result.width, result.height);
     }
     // Look the page up again: it may have been rotated or deleted meanwhile.
@@ -360,7 +399,8 @@ class DocumentsStore extends ChangeNotifier {
     await _deleteOrphans([current], byId(docId)?.lock);
   }
 
-  static String _defaultName([String kind = 'Scan']) {
+  /// A name with the date and time, like "Scan 2026-12-31 08.05".
+  static String nameNow([String kind = 'Scan']) {
     final n = DateTime.now();
     String two(int v) => v.toString().padLeft(2, '0');
     return '$kind ${n.year}-${two(n.month)}-${two(n.day)} ${two(n.hour)}.${two(n.minute)}';
@@ -370,7 +410,7 @@ class DocumentsStore extends ChangeNotifier {
     final now = DateTime.now();
     final doc = ScanDocument(
       id: newId(),
-      name: _defaultName(kind ?? 'Scan'),
+      name: nameNow(kind ?? 'Scan'),
       createdAt: now,
       updatedAt: now,
       pages: pages,
@@ -405,11 +445,15 @@ class DocumentsStore extends ChangeNotifier {
   }
 
   /// One A4 page with both sides of a card at their real size.
-  Future<ScanDocument> createFromCard(List<String> sides) async => _create(
-        [await storage.storePageBytes(await _compose(sides), 'jpg')],
-        kind: 'ID card',
-        pageSize: PageSizeKey.a4,
-      );
+  Future<ScanDocument> createFromCard(List<String> sides) async {
+    // Twice as large as they get on the page.
+    final photos = [for (final side in sides) await _open(side, longest: 2700)];
+    return _create(
+      [await storage.storePageBytes(await _compose(photos), 'jpg')],
+      kind: 'ID card',
+      pageSize: PageSizeKey.a4,
+    );
+  }
 
   /// One sheet of ID photos, on the paper it was made for.
   Future<ScanDocument> createFromPhotoSheet(Uint8List jpeg, PageSizeKey paper) async =>
@@ -423,7 +467,7 @@ class DocumentsStore extends ChangeNotifier {
       onProgress?.call(i);
       final photo = await storage.storePageImage(path);
       final source = storage.resolve(photo.file).path;
-      final fold = await _fold(source);
+      final fold = await _fold(await _open(source, longest: 1600));
       if (fold == null) {
         pages.add(photo);
         continue;
@@ -508,6 +552,33 @@ class DocumentsStore extends ChangeNotifier {
     return created;
   }
 
+  /// Puts the pages of several documents after each other in a new one, and
+  /// returns it. It gets the paper size, watermark and page numbers of the
+  /// first, and the password of the first that is locked; those must be open.
+  /// Unless they are to [keep], the documents themselves go to the trash.
+  Future<ScanDocument> merge(List<String> docIds, {required bool keep}) async {
+    final docs = [for (final id in docIds) byId(id)!];
+    if (docs.any(isClosed)) throw StateError('A closed document has no pages to merge');
+    final now = DateTime.now();
+    final locked = docs.where((d) => d.lock != null).firstOrNull;
+    final created = docs.first.copyWith(
+      id: newId(),
+      name: nameNow('Merged'),
+      createdAt: now,
+      updatedAt: now,
+      // The same page can be in two of them, after merging before.
+      pages: [for (final d in docs) for (final p in d.pages) p.copyWith(id: newId())],
+      watermarkRemoved: docs.every((d) => d.watermarkRemoved),
+      markupUnlocked: docs.every((d) => d.markupUnlocked),
+      translateUnlocked: docs.every((d) => d.translateUnlocked),
+      lock: () => locked?.lock,
+    );
+    if (_opened[locked?.id] case final opened?) _opened[created.id] = opened;
+    await _commit([created, ..._docs]);
+    if (!keep) await moveToTrash({...docIds});
+    return created;
+  }
+
   Future<void> rotatePages(String docId, Set<String> pageIds, {int degrees = 90}) => _update(
         docId,
         (d) => d.copyWith(
@@ -532,7 +603,7 @@ class DocumentsStore extends ChangeNotifier {
       });
 
   Future<void> rename(String docId, String name) =>
-      _update(docId, (d) => d.copyWith(name: name.trim().isEmpty ? _defaultName() : name.trim()));
+      renameAll({docId: name.trim().isEmpty ? nameNow() : name.trim()});
 
   Future<void> setLayout(String docId, {PageSizeKey? pageSize, PaperOrientation? orientation}) =>
       _update(docId, (d) => d.copyWith(pageSize: pageSize, orientation: orientation));
@@ -546,14 +617,57 @@ class DocumentsStore extends ChangeNotifier {
   /// Lets someone on the Free plan translate this document.
   Future<void> unlockTranslate(String docId) => _update(docId, (d) => d.copyWith(translateUnlocked: true));
 
-  /// The watermark and page numbers of this document.
-  Future<void> setStamps(String docId, Stamps stamps) => _update(docId, (d) => d.copyWith(stamps: stamps));
+  /// Gives documents their watermark and page numbers, by ID.
+  Future<void> setStamps(Map<String, Stamps> stamps) =>
+      _updateAll({...stamps.keys}, (d) => d.copyWith(stamps: stamps[d.id]));
 
-  Future<void> deleteDocument(String docId) async {
-    final doc = byId(docId);
-    if (doc == null) return;
-    await _commit(_docs.where((d) => d.id != docId).toList());
-    _opened.remove(docId);
-    await _inTurn(() => _clean(doc.files, doc.lock));
+  // With a new name or folder documents keep their dates, because nothing in
+  // them changed.
+
+  /// Gives documents their new names, by ID.
+  Future<void> renameAll(Map<String, String> names) =>
+      _updateAll({...names.keys}, (d) => d.copyWith(name: names[d.id], updatedAt: d.updatedAt));
+
+  /// Gives documents their folders, by ID. Null takes them out of theirs.
+  Future<void> setFolders(Map<String, String?> folders) =>
+      _updateAll({...folders.keys}, (d) => d.copyWith(folder: () => folders[d.id], updatedAt: d.updatedAt));
+
+  /// Puts documents in one folder, or takes them out of theirs.
+  Future<void> moveToFolder(Set<String> docIds, String? folder) =>
+      setFolders({for (final id in docIds) id: folder});
+
+  /// Renames a folder, or removes it with null. Its documents stay, also those
+  /// in the trash.
+  Future<void> renameFolder(String folder, String? name) =>
+      moveToFolder({for (final d in _docs) if (d.folder == folder) d.id}, name);
+
+  Future<void> moveToTrash(Set<String> docIds) {
+    final now = DateTime.now();
+    return _updateAll(docIds, (d) => d.copyWith(deletedAt: () => now, updatedAt: d.updatedAt));
+  }
+
+  /// Takes documents out of the trash.
+  Future<void> restore(Set<String> docIds) =>
+      _updateAll(docIds, (d) => d.copyWith(deletedAt: () => null, updatedAt: d.updatedAt));
+
+  /// Deletes what has been in the trash for [trashDays].
+  Future<void> clearOldTrash() {
+    final last = DateTime.now().subtract(const Duration(days: trashDays));
+    return deleteDocuments({for (final d in _docs) if (d.deletedAt?.isBefore(last) ?? false) d.id});
+  }
+
+  Future<void> deleteDocument(String docId) => deleteDocuments({docId});
+
+  /// Deletes documents for good.
+  Future<void> deleteDocuments(Set<String> docIds) async {
+    final gone = _docs.where((d) => docIds.contains(d.id)).toList();
+    if (gone.isEmpty) return;
+    await _commit(_docs.where((d) => !docIds.contains(d.id)).toList());
+    docIds.forEach(_opened.remove);
+    await _inTurn(() async {
+      for (final doc in gone) {
+        await _clean(doc.files, doc.lock);
+      }
+    });
   }
 }

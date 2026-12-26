@@ -23,14 +23,15 @@ const _colors = [
 
 const _ideas = ['COPY', 'CONFIDENTIAL', 'DRAFT', 'FOR ID VERIFICATION ONLY'];
 
-/// Someone's own watermark and page numbers for a whole document, with a page
-/// that shows how they will look.
+/// Someone's own watermark and page numbers for whole documents, with a page
+/// that shows how they will look. Gives back whether they were saved.
 class StampScreen extends StatefulWidget {
-  const StampScreen({super.key, required this.docId, this.page = 0});
+  const StampScreen({super.key, required this.docIds, this.page = 0});
 
-  final String docId;
+  /// None of them is empty or locked now. They all get the same.
+  final List<String> docIds;
 
-  /// The page to show, counted from 0.
+  /// The page of the first document to show, counted from 0.
   final int page;
 
   @override
@@ -38,7 +39,8 @@ class StampScreen extends StatefulWidget {
 }
 
 class _StampScreenState extends State<StampScreen> {
-  late final Stamps _before = context.read<DocumentsStore>().byId(widget.docId)?.stamps ?? const Stamps();
+  /// Starts with what the documents have already, if any of them has something.
+  late final Stamps _before = _docs().map((d) => d.stamps).where((s) => !s.isNone).firstOrNull ?? const Stamps();
 
   // Kept while they are switched off, so nothing has to be chosen again.
   late OwnWatermark _mark = _before.watermark ?? const OwnWatermark(text: 'COPY');
@@ -48,6 +50,8 @@ class _StampScreenState extends State<StampScreen> {
   late final _text = TextEditingController(text: _mark.text);
   late final _first = TextEditingController(text: '${_numbers.first}');
   bool _showNumbers = false, _changed = false;
+
+  Iterable<ScanDocument> _docs() => widget.docIds.map(context.read<DocumentsStore>().byId).nonNulls;
 
   @override
   void initState() {
@@ -87,8 +91,8 @@ class _StampScreenState extends State<StampScreen> {
   Future<void> _save() async {
     final navigator = Navigator.of(context);
     try {
-      await context.read<DocumentsStore>().setStamps(widget.docId, _stamps);
-      navigator.pop();
+      await context.read<DocumentsStore>().setStamps({for (final id in widget.docIds) id: _stamps});
+      navigator.pop(true);
     } catch (e) {
       if (mounted) showMessage(context, 'Could not save this', '$e');
     }
@@ -109,11 +113,12 @@ class _StampScreenState extends State<StampScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final doc = context.watch<DocumentsStore>().byId(widget.docId);
+    final doc = context.watch<DocumentsStore>().byId(widget.docIds.first);
     if (doc == null || doc.pages.isEmpty) {
       return AppScaffold(appBar: AppBar(), body: const Center(child: Text('This document no longer exists.')));
     }
     final ready = !_markOn || _hasText;
+    final several = widget.docIds.length > 1;
     return PopScope(
       canPop: !_changed,
       onPopInvokedWithResult: (left, _) {
@@ -121,7 +126,7 @@ class _StampScreenState extends State<StampScreen> {
       },
       child: AppScaffold(
         appBar: AppBar(
-          title: const Text('Watermark'),
+          title: Text(several ? 'For ${widget.docIds.length} documents' : 'Watermark'),
           actions: [
             TextButton(onPressed: ready ? _save : null, child: const Text('Save')),
             const SizedBox(width: 8),

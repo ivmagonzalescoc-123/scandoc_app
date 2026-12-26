@@ -107,19 +107,7 @@ Future<Uint8List?> takePhoto() async {
 }
 
 /// Opens a photo upright, and not larger than prints need.
-Future<ui.Image> openPhoto(Uint8List photo, {int longest = 2400}) async {
-  final buffer = await ui.ImmutableBuffer.fromUint8List(photo);
-  final codec = await ui.instantiateImageCodecWithSize(
-    buffer,
-    getTargetSize: (width, height) {
-      final scale = math.min(1.0, longest / math.max(width, height));
-      return ui.TargetImageSize(width: math.max(1, (width * scale).round()), height: math.max(1, (height * scale).round()));
-    },
-  );
-  final image = (await codec.getNextFrame()).image;
-  codec.dispose();
-  return image;
-}
+Future<ui.Image> openPhoto(Uint8List photo, {int longest = 2400}) => openImage(photo, longest: longest);
 
 /// The person without what is behind them, or null if nobody was found. Uses
 /// Google's tool on the phone.

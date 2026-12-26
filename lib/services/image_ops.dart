@@ -13,24 +13,32 @@ const maxEditedSide = 2500;
 
 typedef Rendered = ({Uint8List bytes, int width, int height});
 
+/// The pixels of a picture that the phone opened, four bytes each. That is many
+/// times faster than opening it with Dart.
+typedef Pixels = ({ByteData rgba, int width, int height});
+
+img.Image _image(Pixels p) => img.Image.fromBytes(
+      width: p.width,
+      height: p.height,
+      bytes: p.rgba.buffer,
+      bytesOffset: p.rgba.offsetInBytes,
+      numChannels: 4,
+    );
+
 /// Applies [edits] to an original page image. Slow; run it on an isolate.
-Rendered renderEdits(Uint8List original, PageEdits edits) {
-  final decoded = img.decodeImage(original);
-  if (decoded == null) throw const FormatException('This page image could not be read.');
-  // A page that is only drawn on or signed stays as sharp as it was.
-  final out = edits.withMarks(const []).isNone
-      ? applyEdits(decoded, edits, maxSide: math.max(decoded.width, decoded.height))
-      : applyEdits(decoded, edits);
+Rendered renderEdits(Pixels original, PageEdits edits) {
+  final out = applyEdits(_image(original), edits);
   // Marks are added to this picture, which is then compressed once more.
   final quality = edits.marks.isEmpty ? 90 : 97;
-  return (bytes: img.encodeJpg(out, quality: quality), width: out.width, height: out.height);
+  // Without colors there is no need to save them as sharp as the rest.
+  final gray = edits.filter == PageFilter.blackWhite || edits.filter == PageFilter.grayscale;
+  final chroma = gray ? img.JpegChroma.yuv420 : img.JpegChroma.yuv444;
+  return (bytes: img.encodeJpg(out, quality: quality, chroma: chroma), width: out.width, height: out.height);
 }
 
 /// Small previews of every filter, for the filter picker.
-Map<PageFilter, Uint8List> renderFilterPreviews(Uint8List original, PageEdits edits) {
-  final decoded = img.decodeImage(original);
-  if (decoded == null) return const {};
-  final small = applyEdits(decoded, PageEdits(corners: edits.corners), maxSide: 220);
+Map<PageFilter, Uint8List> renderFilterPreviews(Pixels original, PageEdits edits, {required int maxSide}) {
+  final small = applyEdits(_image(original), PageEdits(corners: edits.corners), maxSide: maxSide);
   return {
     for (final f in PageFilter.values)
       f: img.encodeJpg(applyEdits(img.Image.from(small), PageEdits(filter: f)), quality: 80),
@@ -38,8 +46,7 @@ Map<PageFilter, Uint8List> renderFilterPreviews(Uint8List original, PageEdits ed
 }
 
 img.Image applyEdits(img.Image source, PageEdits edits, {int maxSide = maxEditedSide}) {
-  // Plain 8-bit RGB, so the loops below can work on the bytes directly.
-  var image = source.convert(format: img.Format.uint8, numChannels: 3);
+  var image = _plain(source);
   if (edits.corners != null) {
     image = straighten(image, edits.corners!, maxSide: maxSide);
   } else if (math.max(image.width, image.height) > maxSide) {
@@ -56,6 +63,26 @@ img.Image applyEdits(img.Image source, PageEdits edits, {int maxSide = maxEdited
 img.Image _fit(img.Image image, int maxSide) => image.width >= image.height
     ? img.copyResize(image, width: maxSide, interpolation: img.Interpolation.average)
     : img.copyResize(image, height: maxSide, interpolation: img.Interpolation.average);
+
+// The loops below go over millions of pixels. They compare numbers themselves,
+// because `clamp`, `round` and `min` are many times slower there.
+
+/// A copy in plain 8-bit RGB, so that the loops can work on the bytes directly.
+/// See-through parts, which the phone gives multiplied by how solid they are, get
+/// white like paper.
+img.Image _plain(img.Image source) {
+  if (source.format != img.Format.uint8 || source.numChannels != 4 || source.hasPalette) {
+    return source.convert(format: img.Format.uint8, numChannels: 3);
+  }
+  final from = source.toUint8List(), to = Uint8List(source.width * source.height * 3);
+  for (var i = 0, o = 0; o < to.length; i += 4, o += 3) {
+    final paper = 255 - from[i + 3];
+    to[o] = from[i] + paper;
+    to[o + 1] = from[i + 1] + paper;
+    to[o + 2] = from[i + 2] + paper;
+  }
+  return img.Image.fromBytes(width: source.width, height: source.height, bytes: to.buffer, numChannels: 3);
+}
 
 Uint8List _bytes(img.Image image) => image.getBytes(order: img.ChannelOrder.rgb);
 
@@ -88,14 +115,16 @@ img.Image straighten(img.Image image, List<double> corners, {int maxSide = maxEd
 
   final src = _bytes(image);
   final dst = Uint8List(tw * th * 3);
+  final right = math.max(0.0, w - 1.001), low = math.max(0.0, h - 1.001);
   var o = 0;
   for (var j = 0; j < th; j++) {
     final v = (j + 0.5) / th;
     for (var i = 0; i < tw; i++) {
       final u = (i + 0.5) / tw;
       final z = g * u + k * v + 1;
-      final fx = ((a * u + b * v + x0) / z).clamp(0.0, w - 1.001);
-      final fy = ((d * u + e * v + y0) / z).clamp(0.0, h - 1.001);
+      var fx = (a * u + b * v + x0) / z, fy = (d * u + e * v + y0) / z;
+      fx = fx < 0 ? 0 : fx > right ? right : fx;
+      fy = fy < 0 ? 0 : fy > low ? low : fy;
       final ix = fx.toInt(), iy = fy.toInt();
       final rx = fx - ix, ry = fy - iy;
       final q = (iy * w + ix) * 3;
@@ -103,7 +132,7 @@ img.Image straighten(img.Image image, List<double> corners, {int maxSide = maxEd
       for (var c = 0; c < 3; c++) {
         final top = src[q + c] * (1 - rx) + src[q + qx + c] * rx;
         final bottom = src[q + qy + c] * (1 - rx) + src[q + qy + qx + c] * rx;
-        dst[o++] = (top * (1 - ry) + bottom * ry).round();
+        dst[o++] = (top * (1 - ry) + bottom * ry + 0.5).toInt();
       }
     }
   }
@@ -141,29 +170,30 @@ void _applyFilter(img.Image image, PageFilter filter) {
     curve[i] = (255 * (filter == PageFilter.blackWhite ? t * t * (3 - 2 * t) : t)).round();
   }
 
-  final local = Float64List(3);
-  final n = Float64List(3);
-  for (var y = 0; y < h; y++) {
-    paper.startRow(y);
-    for (var x = 0; x < w; x++) {
-      final q = (y * w + x) * 3;
-      paper.at(x, local);
-      for (var c = 0; c < 3; c++) {
-        n[c] = math.min(1.0, px[q + c] / local[c]);
-      }
-      final lum = 0.299 * n[0] + 0.587 * n[1] + 0.114 * n[2];
-      if (!colour) {
-        px[q] = px[q + 1] = px[q + 2] = curve[(lum * 1024).round()];
-        continue;
-      }
-      final boost = filter == PageFilter.vivid ? 1.6 : 1.1;
-      for (var c = 0; c < 3; c++) {
-        px[q + c] = curve[((lum + (n[c] - lum) * boost).clamp(0.0, 1.0) * 1024).round()];
+  final boost = filter == PageFilter.vivid ? 1.6 : 1.1;
+  final local = Float64List(w * 3);
+  for (var y = 0, q = 0; y < h; y++) {
+    paper.row(y, local);
+    for (var i = 0; i < w * 3; i += 3, q += 3) {
+      var r = px[q] / local[i], g = px[q + 1] / local[i + 1], b = px[q + 2] / local[i + 2];
+      if (r > 1) r = 1;
+      if (g > 1) g = 1;
+      if (b > 1) b = 1;
+      final lum = 0.299 * r + 0.587 * g + 0.114 * b;
+      if (colour) {
+        px[q] = curve[_step(lum + (r - lum) * boost)];
+        px[q + 1] = curve[_step(lum + (g - lum) * boost)];
+        px[q + 2] = curve[_step(lum + (b - lum) * boost)];
+      } else {
+        px[q] = px[q + 1] = px[q + 2] = curve[_step(lum)];
       }
     }
   }
   _write(image, px);
 }
+
+/// Where a value from 0 to 1 is in the curve of a filter.
+int _step(double value) => value <= 0 ? 0 : value >= 1 ? 1024 : (value * 1024 + 0.5).toInt();
 
 /// Pushes every pixel away from the average of its neighbours.
 void _sharpen(img.Image image, double amount) {
@@ -171,11 +201,14 @@ void _sharpen(img.Image image, double amount) {
   final px = _bytes(image);
   final src = Uint8List.fromList(px);
   final row = image.width * 3;
+  // In whole numbers: 4096 stands for four times the amount.
+  final part = (amount * 1024).round();
   for (var y = 1; y < image.height - 1; y++) {
-    for (var i = y * row + 3; i < (y + 1) * row - 3; i++) {
+    for (var i = y * row + 3, end = (y + 1) * row - 3; i < end; i++) {
       final v = src[i];
-      final around = (src[i - 3] + src[i + 3] + src[i - row] + src[i + row]) / 4;
-      px[i] = (v + (v - around) * amount).round().clamp(0, 255);
+      final more = v * 4 - src[i - 3] - src[i + 3] - src[i - row] - src[i + row];
+      final out = v + ((more * part + 2048) >> 12);
+      px[i] = out < 0 ? 0 : out > 255 ? 255 : out;
     }
   }
   _write(image, px);
@@ -246,6 +279,22 @@ class _PaperMap {
   late final Float64List _grid;
   late final Float64List _row = Float64List(gw * 3);
 
+  /// For every pixel of a row: the cells on both sides of it, and how far it is
+  /// between them.
+  late final Int32List _before = Int32List(_w), _after = Int32List(_w);
+  late final Float64List _part = _parts();
+
+  Float64List _parts() {
+    final parts = Float64List(_w);
+    for (var x = 0; x < _w; x++) {
+      final f = ((x + 0.5) / _cell - 0.5).clamp(0.0, gw - 1.0), cell = f.toInt();
+      _before[x] = cell * 3;
+      _after[x] = math.min(gw - 1, cell + 1) * 3;
+      parts[x] = f - cell;
+    }
+    return parts;
+  }
+
   static double _max(Float64List g, int c) {
     var m = 0.0;
     for (var i = c; i < g.length; i += 3) {
@@ -278,20 +327,19 @@ class _PaperMap {
   Float64List _spread(Float64List g) => _neighbours(g, (_, max, _) => max);
   Float64List _smooth(Float64List g) => _neighbours(g, (sum, _, n) => sum / n);
 
-  void startRow(int y) {
+  /// Puts the paper colour of every pixel of row [y] in [out].
+  void row(int y, Float64List out) {
     final f = ((y + 0.5) / _cell - 0.5).clamp(0.0, gh - 1.0);
-    final a = f.toInt(), b = math.min(gh - 1, a + 1), t = f - a;
+    final a = f.toInt() * gw * 3, b = math.min(gh - 1, f.toInt() + 1) * gw * 3, down = f - f.toInt();
     for (var i = 0; i < gw * 3; i++) {
-      _row[i] = _grid[a * gw * 3 + i] * (1 - t) + _grid[b * gw * 3 + i] * t;
+      _row[i] = _grid[a + i] * (1 - down) + _grid[b + i] * down;
     }
-  }
-
-  void at(int x, Float64List out) {
-    assert(x < _w);
-    final f = ((x + 0.5) / _cell - 0.5).clamp(0.0, gw - 1.0);
-    final a = f.toInt(), b = math.min(gw - 1, a + 1), t = f - a;
-    for (var c = 0; c < 3; c++) {
-      out[c] = _row[a * 3 + c] * (1 - t) + _row[b * 3 + c] * t;
+    final parts = _part;
+    for (var x = 0, o = 0; x < _w; x++, o += 3) {
+      final t = parts[x], a = _before[x], b = _after[x];
+      out[o] = _row[a] * (1 - t) + _row[b] * t;
+      out[o + 1] = _row[a + 1] * (1 - t) + _row[b + 1] * t;
+      out[o + 2] = _row[a + 2] * (1 - t) + _row[b + 2] * t;
     }
   }
 }
@@ -302,16 +350,15 @@ class _PaperMap {
 const _a4 = (3307, 4677), _card = (1348, 850);
 
 /// Puts the front of a card, and the back below it, on one white A4 page.
-Uint8List composeCard(List<Uint8List> sides) {
+Uint8List composeCard(List<Pixels> sides) {
   final page = img.Image(width: _a4.$1, height: _a4.$2)..clear(img.ColorRgb8(255, 255, 255));
   var top = 827;
   for (final side in sides) {
-    final photo = img.decodeImage(uprightJpeg(side));
-    if (photo == null) throw const FormatException('This picture could not be read.');
+    final photo = _plain(_image(side));
     final (w, h) = photo.width >= photo.height ? _card : (_card.$2, _card.$1);
     final scale = math.min(w / photo.width, h / photo.height);
     final card = img.copyResize(
-      photo.convert(format: img.Format.uint8, numChannels: 3),
+      photo,
       width: (photo.width * scale).round(),
       height: (photo.height * scale).round(),
       interpolation: scale < 1 ? img.Interpolation.average : img.Interpolation.cubic,
@@ -356,30 +403,14 @@ double? findFold(img.Image photo) {
 
 // ------------------------------------------------- File helpers for isolates
 
-Uint8List composeCardFiles(List<String> paths) => composeCard([for (final p in paths) File(p).readAsBytesSync()]);
+double? findFoldIn(Pixels photo) => findFold(_image(photo));
 
-double? findFoldFile(String path) {
-  final image = img.decodeImage(File(path).readAsBytesSync());
-  return image == null ? null : findFold(image);
-}
-
-Rendered renderEditsFile(String path, PageEdits edits) => renderEdits(File(path).readAsBytesSync(), edits);
-
-Map<PageFilter, Uint8List> filterPreviewsFile(String path, PageEdits edits) =>
-    renderFilterPreviews(File(path).readAsBytesSync(), edits);
-
-List<double>? detectDocumentFile(String path) {
-  final image = img.decodeImage(File(path).readAsBytesSync());
-  return image == null ? null : detectDocument(image);
-}
+List<double>? detectDocumentIn(Pixels photo) => detectDocument(_image(photo));
 
 /// Phone photos are often stored sideways with a note on how to turn them.
-/// Turns the pixels instead, so every later step agrees on which way is up.
-Uint8List uprightJpeg(Uint8List bytes) {
-  final exif = img.decodeJpgExif(bytes);
-  if (exif == null || !exif.imageIfd.hasOrientation || exif.imageIfd.orientation == 1) return bytes;
-  final image = img.decodeJpg(bytes);
-  return image == null ? bytes : img.encodeJpg(img.bakeOrientation(image), quality: 95);
+bool isUpright(Uint8List jpeg) {
+  final exif = img.decodeJpgExif(jpeg);
+  return exif == null || !exif.imageIfd.hasOrientation || exif.imageIfd.orientation == 1;
 }
 
 /// A page as a JPEG with its rotation applied, for sharing as a picture.

@@ -95,6 +95,17 @@ void showMessage(BuildContext context, String title, [String? body]) {
   );
 }
 
+/// Says at the bottom what was done, with a button to undo it. It stays there
+/// when another page opens, so [undo] can't count on this one.
+void showUndo(ScaffoldMessengerState messenger, String text, VoidCallback undo) => messenger
+  ..hideCurrentSnackBar()
+  ..showSnackBar(SnackBar(
+    content: Text(text),
+    persist: false,
+    duration: const Duration(seconds: 6),
+    action: SnackBarAction(label: 'Undo', onPressed: undo),
+  ));
+
 Future<bool> confirm(
   BuildContext context, {
   required String title,
@@ -128,14 +139,18 @@ Future<String?> promptText(
   required String title,
   required String initial,
   bool multiline = false,
+  int most = 100,
 }) =>
-    showDialog<String>(context: context, builder: (_) => _TextPrompt(title, initial, multiline));
+    showDialog<String>(context: context, builder: (_) => _TextPrompt(title, initial, multiline, most));
 
 class _TextPrompt extends StatefulWidget {
-  const _TextPrompt(this.title, this.initial, this.multiline);
+  const _TextPrompt(this.title, this.initial, this.multiline, this.most);
 
   final String title, initial;
   final bool multiline;
+
+  /// The most characters it can have, on one line.
+  final int most;
 
   @override
   State<_TextPrompt> createState() => _TextPromptState();
@@ -157,7 +172,7 @@ class _TextPromptState extends State<_TextPrompt> {
         content: TextField(
           controller: _controller,
           autofocus: true,
-          inputFormatters: widget.multiline ? null : [LengthLimitingTextInputFormatter(100)],
+          inputFormatters: widget.multiline ? null : [LengthLimitingTextInputFormatter(widget.most)],
           minLines: 1,
           maxLines: widget.multiline ? 5 : 1,
           textCapitalization: widget.multiline ? TextCapitalization.sentences : TextCapitalization.none,
@@ -286,14 +301,22 @@ class _PasswordFieldState extends State<PasswordField> {
 Future<T> withProgress<T>(BuildContext context, String label, Future<T> Function() task) =>
     withSteps(context, label, (_) => task());
 
+/// What [withSteps] gives its task to deal with after someone tapped Stop.
+class Stopped implements Exception {
+  const Stopped();
+}
+
 /// Like [withProgress], for work that can take minutes. [task] gets a function
-/// that changes the text, to show how far it is.
+/// that changes the text, to show how far it is. With [canStop] there is a
+/// button to stop, and after that the function throws [Stopped].
 Future<T> withSteps<T>(
   BuildContext context,
   String label,
-  Future<T> Function(void Function(String label) say) task,
-) async {
+  Future<T> Function(void Function(String label) say) task, {
+  bool canStop = false,
+}) async {
   final text = ValueNotifier(label);
+  final stopped = ValueNotifier(false);
   final navigator = Navigator.of(context, rootNavigator: true);
   showDialog<void>(
     context: context,
@@ -308,11 +331,25 @@ Future<T> withSteps<T>(
             Expanded(child: ValueListenableBuilder(valueListenable: text, builder: (_, label, _) => Text(label))),
           ],
         ),
+        actions: canStop
+            ? [
+                ValueListenableBuilder(
+                  valueListenable: stopped,
+                  builder: (_, done, _) => TextButton(
+                    onPressed: done ? null : () => stopped.value = true,
+                    child: Text(done ? 'Stopping…' : 'Stop'),
+                  ),
+                ),
+              ]
+            : null,
       ),
     ),
   );
   try {
-    return await task((label) => text.value = label);
+    return await task((label) {
+      if (stopped.value) throw const Stopped();
+      text.value = label;
+    });
   } finally {
     navigator.pop();
   }
