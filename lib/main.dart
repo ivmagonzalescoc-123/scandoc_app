@@ -6,6 +6,7 @@ import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'screens/home_screen.dart';
+import 'screens/opening_screen.dart';
 import 'services/api.dart';
 import 'services/device.dart';
 import 'services/storage.dart';
@@ -14,10 +15,14 @@ import 'state/membership_store.dart';
 import 'state/news_store.dart';
 import 'theme.dart';
 
-Future<void> main() async {
+void main() {
   WidgetsFlutterBinding.ensureInitialized();
-  // Load saved documents and the cached account before the first frame,
-  // so the app opens straight into its offline state.
+  runApp(const Opening(load: _load));
+}
+
+/// Loads saved documents and the cached account, so the app opens straight into
+/// its offline state.
+Future<Widget> _load() async {
   final storage = await Storage.open();
   final documents = await DocumentsStore.load(storage);
   final membership = await MembershipStore.load(Api(device: await deviceHeaders()));
@@ -28,15 +33,13 @@ Future<void> main() async {
     pictureFolder: Directory('${(await getApplicationCacheDirectory()).path}/banners'),
   )..start();
 
-  runApp(
-    MultiProvider(
-      providers: [
-        ChangeNotifierProvider.value(value: documents),
-        ChangeNotifierProvider.value(value: membership),
-        ChangeNotifierProvider.value(value: news),
-      ],
-      child: const ScanDocApp(),
-    ),
+  return MultiProvider(
+    providers: [
+      ChangeNotifierProvider.value(value: documents),
+      ChangeNotifierProvider.value(value: membership),
+      ChangeNotifierProvider.value(value: news),
+    ],
+    child: const ScanDocApp(),
   );
 }
 

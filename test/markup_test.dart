@@ -2,6 +2,7 @@ import 'dart:io';
 import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:image/image.dart' as img;
 import 'package:provider/provider.dart';
@@ -54,6 +55,14 @@ void main() {
       await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 40)));
       await tester.pump(const Duration(milliseconds: 60));
     }
+  }
+
+  /// Saving a file can take longer while other tests run beside this one.
+  Future<void> waitFor(WidgetTester tester, Finder what) async {
+    for (var i = 0; i < 20 && what.evaluate().isEmpty; i++) {
+      await settle(tester);
+    }
+    expect(what, findsOneWidget);
   }
 
   Future<Future<List<Mark>?>> open(WidgetTester tester) async {
@@ -151,6 +160,99 @@ void main() {
     expect(saved, hasLength(1));
   });
 
+  testWidgets('signs with other ink, sideways, and takes lines back', (tester) async {
+    await setUpStore(tester);
+    final asked = <dynamic>[];
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+      if (call.method == 'SystemChrome.setPreferredOrientations') asked.add(call.arguments);
+      return null;
+    });
+    addTearDown(() => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, null));
+    final result = await open(tester);
+    await tester.tap(find.text('Signature'));
+    await settle(tester);
+    Rect pad() => tester.getRect(find.byKey(const ValueKey('pad')));
+    Future<void> line(Offset from, Offset by) async {
+      final finger = await tester.startGesture(from);
+      for (var i = 1; i <= 10; i++) {
+        await finger.moveBy(by / 10, timeStamp: Duration(milliseconds: i * 8));
+      }
+      await finger.up();
+      await tester.pump();
+    }
+
+    bool on(String label) =>
+        tester.widget<ButtonStyleButton>(find.ancestor(of: find.text(label), matching: find.bySubtype<ButtonStyleButton>())).enabled;
+    expect((on('Undo'), on('Clear'), on('Use this signature')), (false, false, false));
+    await line(pad().center, const Offset(80, -40));
+    await line(pad().center, const Offset(-80, 40));
+    await tester.tap(find.text('Clear'));
+    await tester.pump();
+    expect((on('Undo'), on('Clear'), on('Use this signature')), (true, false, false));
+    // A cleared signature can be brought back too.
+    await tester.tap(find.text('Undo'));
+    await tester.pump();
+    await tester.tap(find.text('Undo'));
+    await tester.pump();
+    expect(on('Use this signature'), isTrue);
+
+    // This phone doesn't turn when asked, like a tablet. The screen then does.
+    final before = pad();
+    await tester.tap(find.text('Turn'));
+    await tester.pump(const Duration(milliseconds: 1100));
+    expect(asked.last, ['DeviceOrientation.landscapeLeft', 'DeviceOrientation.landscapeRight']);
+    expect(pad().height, greaterThan(before.height * 1.8));
+    await line(pad().center, const Offset(0, 200));
+    await tester.tap(find.bySemanticsLabel('Blue'));
+    await tester.tap(find.bySemanticsLabel('Brush'));
+    await tester.tapAt(tester.getCenter(find.byType(Slider).last));
+    await tester.pump();
+
+    // Leaving by accident is asked about first.
+    await tester.binding.handlePopRoute();
+    await settle(tester);
+    await tester.tap(find.text('Keep signing'));
+    await settle(tester);
+    await tester.tap(find.text('Turn'));
+    await tester.pump(const Duration(milliseconds: 1100));
+    expect(asked.last, ['DeviceOrientation.portraitUp']);
+    expect(pad(), before);
+    await tester.tap(find.text('Use this signature'));
+    await settle(tester);
+    expect(asked.last, isEmpty);
+
+    // Another color on the page keeps it see-through.
+    await tester.tap(find.bySemanticsLabel('Red'));
+    await tester.pump();
+    await tester.tap(find.text('Save'));
+    await settle(tester);
+    final mark = (await result)!.single;
+    expect(mark.strokes, hasLength(2));
+    expect(mark.ink.line, InkLine.brush);
+    expect([for (final f in mark.ink.forces) f.length], [for (final s in mark.strokes) s.length ~/ 2]);
+    expect(mark.color & 0xFFFFFF, 0xDC2626);
+    expect(mark.color >>> 24, closeTo(0.6 * 255, 3));
+    final [saved] = (await tester.runAsync(store.storage.loadSignatures))!;
+    expect((saved.color & 0xFFFFFF, saved.ink.line), (0x1D4ED8, InkLine.brush));
+    expect(Mark.fromJson(mark.toJson()).ink.thickness, closeTo(mark.ink.thickness, 0.0001));
+  });
+
+  testWidgets('signatures from before version 0.5 still work', (tester) async {
+    await setUpStore(tester);
+    await tester.runAsync(() async {
+      await store.storage.resolve('signatures.json').writeAsString('[[[0.0,0.4,0.5,0.0,1.0,0.4]]]');
+      final [old] = await store.storage.loadSignatures();
+      expect(old.strokes, _signature);
+      final mark = Mark.fromJson({
+        'type': 'signature', 'color': 0xFF111827, 'size': 0.8, 'x': 0.5, 'y': 0.5, 'strokes': _signature, //
+      });
+      await store.editPages('d', [page().id], (p) => p.edits.withMarks([mark]));
+      final signed = img.decodeJpg(store.storage.resolve(page().file).readAsBytesSync())!;
+      final darkest = [for (final p in signed) p.r].reduce((a, b) => a < b ? a : b);
+      expect(darkest, lessThan(110));
+    });
+  });
+
   testWidgets('marks are put on the page, survive a restart, and come off again', (tester) async {
     await setUpStore(tester);
     await tester.runAsync(() async {
@@ -202,7 +304,7 @@ void main() {
     await tester.pump(const Duration(seconds: 5));
     await settle(tester);
     await watch(true);
-    expect(find.text('Draw and sign'), findsOneWidget);
+    await waitFor(tester, find.text('Draw and sign'));
     expect(ScanDocument.fromJson(store.byId('d')!.toJson()).markupUnlocked, isTrue);
 
     await tester.tap(find.byType(BackButton).evaluate().isEmpty ? find.byType(CloseButton) : find.byType(BackButton));
@@ -216,7 +318,7 @@ void main() {
   testWidgets('a PDF is signed from its own screen, on the chosen page', (tester) async {
     await setUpStore(tester);
     await tester.runAsync(() async {
-      await store.storage.saveSignatures([_signature]);
+      await store.storage.saveSignatures(const [Signature(strokes: _signature)]);
       await store.insertRenderedPages('d', Stream.value(img.encodePng(img.Image(width: 120, height: 160))), at: 1);
     });
     SharedPreferences.setMockInitialValues({});
@@ -232,17 +334,14 @@ void main() {
     await settle(tester);
     await tester.tap(find.text('Sign'));
     await settle(tester);
-    expect(find.text('Which page do you want to sign?'), findsOneWidget);
+    expect(find.text('Which page to sign?'), findsOneWidget);
     await tester.tap(find.bySemanticsLabel('Page 2'));
     await settle(tester);
     // The saved signatures are offered at once.
     await tester.tap(find.bySemanticsLabel('Use signature 1'));
     await settle(tester);
     await tester.tap(find.text('Save'));
-    await settle(tester);
-    await settle(tester);
-
-    expect(find.text('Page 2 saved'), findsOneWidget);
+    await waitFor(tester, find.text('Page 2 saved'));
     final [first, second] = store.byId('d')!.pages;
     expect(first.edits.marks, isEmpty);
     expect(second.edits.marks.single.type, MarkType.signature);
@@ -252,7 +351,7 @@ void main() {
   testWidgets('with Apply to all, a signature goes to the same place on every page', (tester) async {
     await setUpStore(tester);
     await tester.runAsync(() async {
-      await store.storage.saveSignatures([_signature]);
+      await store.storage.saveSignatures(const [Signature(strokes: _signature)]);
       await store.insertRenderedPages('d', Stream.value(img.encodePng(img.Image(width: 160, height: 120))), at: 1);
       await store.rotatePages('d', {store.byId('d')!.pages[1].id});
       await store.unlockMarkup('d');
@@ -296,10 +395,13 @@ void main() {
   });
 
   test('a signature is trimmed to what was drawn', () {
-    final trimmed = trimSignature([[const Offset(100, 60), const Offset(300, 160)]])!;
-    expect(trimmed, [[0, 0, 1, 0.5]]);
+    const drawn = Signature(strokes: [[1, 0.6, 3, 1.6]], color: 0x80DC2626, ink: SignatureInk(thickness: 0.02));
+    final trimmed = trimSignature(drawn)!;
+    expect(trimmed.strokes, [[0, 0, 1, 0.5]]);
+    expect((trimmed.color, trimmed.ink.thickness), (0x80DC2626, 0.01));
     expect(signatureAspect(_signature), 0.4);
-    expect(trimSignature([[const Offset(5, 5)]]), isNull);
+    expect(trimSignature(const Signature(strokes: [[0.5, 0.5, 0.52, 0.5]])), isNull);
+    expect(trimSignature(const Signature(strokes: [])), isNull);
   });
 
   testWidgets('a highlighter leaves the print dark', (tester) async {

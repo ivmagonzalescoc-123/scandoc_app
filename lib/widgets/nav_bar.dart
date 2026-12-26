@@ -21,7 +21,7 @@ class NotchedNavBar extends StatelessWidget {
   static const _circle = 26.0;
 
   /// How far the center of the circle is below the top of the bar.
-  static const _sink = 2.0;
+  static const _sink = 10.0;
 
   /// How far the circle stands out above the bar.
   static const _overhang = _circle - _sink;

@@ -39,11 +39,11 @@ void main() {
   testWidgets('the icon of the open tab rises into the circle', (tester) async {
     await pump(tester);
     final low = tester.getCenter(find.byIcon(Icons.shield_outlined)).dy;
-    expect(tester.getCenter(find.byIcon(Icons.description)).dy, low - 24);
+    expect(tester.getCenter(find.byIcon(Icons.description)).dy, low - 16);
 
     await tester.tap(find.text('Admin'));
     await tester.pumpAndSettle();
-    expect(tester.getCenter(find.byIcon(Icons.shield)).dy, low - 24);
+    expect(tester.getCenter(find.byIcon(Icons.shield)).dy, low - 16);
     expect(tester.getCenter(find.byIcon(Icons.description_outlined)).dy, low);
     // The label stays where it was, under the circle.
     expect(tester.getCenter(find.text('Admin')).dx, tester.getCenter(find.byIcon(Icons.shield)).dx);

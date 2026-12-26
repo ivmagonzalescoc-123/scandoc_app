@@ -160,7 +160,7 @@ Future<T?> showGlassSheet<T>(BuildContext context, {String? title, required List
                     padding: const EdgeInsets.fromLTRB(20, 0, 20, 8),
                     child: Text(
                       title,
-                      maxLines: 1,
+                      maxLines: 2,
                       overflow: TextOverflow.ellipsis,
                       style: Theme.of(sheet).textTheme.titleLarge,
                     ),

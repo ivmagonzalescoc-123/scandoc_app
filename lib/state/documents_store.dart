@@ -1,11 +1,28 @@
+import 'dart:convert';
 import 'dart:isolate';
 
 import 'package:flutter/foundation.dart';
 
 import '../models.dart';
+import '../services/document_lock.dart';
 import '../services/image_ops.dart';
 import '../services/marks.dart';
+import '../services/page_changes.dart';
+import '../services/page_text.dart';
 import '../services/storage.dart';
+
+/// What it takes to change a locked document while it is open. This is only
+/// kept in memory.
+class _Opened {
+  _Opened(this.key, this.password, Iterable<String> sealed) : sealed = {...sealed};
+
+  /// The document's own key.
+  final Uint8List key;
+  final String password;
+
+  /// The page files that are sealed already.
+  final Set<String> sealed;
+}
 
 /// All documents on this device. Every change is saved to disk right away.
 class DocumentsStore extends ChangeNotifier {
@@ -23,25 +40,222 @@ class DocumentsStore extends ChangeNotifier {
     return null;
   }
 
-  static Future<DocumentsStore> load(Storage storage) async => DocumentsStore(storage, await storage.loadDocuments());
+  static Future<DocumentsStore> load(Storage storage) async {
+    final store = DocumentsStore(storage, await storage.loadDocuments());
+    // ScanDoc may have been stopped while a locked document was open.
+    store._inTurn(() async {
+      for (final doc in store._docs) {
+        if (doc.lock != null) await store._clean(doc.files, doc.lock);
+      }
+    }).ignore();
+    return store;
+  }
 
   Future<void> _commit(List<ScanDocument> next) async {
-    _docs = next;
+    _docs = [for (final d in next) identical(d, byId(d.id)) ? d : _sealed(d)];
     notifyListeners();
+    // New pages of a locked document go first: the list must never name a page
+    // that only exists readable.
+    if (_opened.isNotEmpty) await _inTurn(_sealNew);
     await storage.saveDocuments(_docs);
   }
 
   Future<void> _update(String id, ScanDocument Function(ScanDocument d) change) =>
       _commit([for (final d in _docs) d.id == id ? change(d) : d]);
 
-  /// Deletes page files no remaining document uses.
-  Future<void> _deleteOrphans(Iterable<ScanPage> removed) async {
-    final inUse = {for (final d in _docs) for (final p in d.pages) ...[p.file, p.original]};
-    for (final p in removed) {
-      for (final file in {p.file, p.original}) {
-        if (!inUse.contains(file)) await storage.deletePageFile(file);
+  /// Deletes page files no remaining document uses, also those sealed with [lock].
+  Future<void> _deleteOrphans(Iterable<ScanPage> removed, [DocumentLock? lock]) =>
+      _inTurn(() => _clean({for (final p in removed) ...[p.file, p.original]}, lock));
+
+  Future<void> _clean(Set<String> files, DocumentLock? lock) async {
+    final readable = {for (final d in _docs) if (!isClosed(d)) ...d.files};
+    final locks = <String, List<DocumentLock>>{};
+    for (final d in _docs) {
+      if (d.lock case final lock?) {
+        for (final file in lock.files) {
+          (locks[file] ??= []).add(lock);
+        }
       }
     }
+    Future<bool> exists(String file) => storage.resolve(file).exists();
+
+    for (final file in files) {
+      final needed = readable.contains(file), sealed = locks[file] ?? const [];
+      // Never the last copy of a page that is still needed.
+      if (!needed && (await Future.wait([for (final l in sealed) exists(l.sealedFile(file))])).every((e) => e)) {
+        await storage.deletePageFile(file);
+      }
+      if (lock != null && !sealed.any((l) => l.id == lock.id) && (!needed || await exists(file))) {
+        await storage.deletePageFile(file, lock: lock);
+      }
+    }
+  }
+
+  // Documents with a password. On the phone they are only kept encrypted. When
+  // one is opened, readable copies of its pages are made, so that everything
+  // works as with other documents, and deleted again when nothing uses it.
+
+  final _opened = <String, _Opened>{};
+
+  /// How many things use a document now.
+  final _users = <String, int>{};
+
+  /// Opening, closing and deleting go one after another.
+  Future<void> _last = Future.value();
+
+  Future<T> _inTurn<T>(Future<T> Function() work) {
+    final result = _last.then((_) => work());
+    _last = result.then((_) {}, onError: (_) {});
+    return result;
+  }
+
+  static const _contents = 'contents';
+
+  static List<String> _withText(Iterable<String> files) => [for (final f in files) ...[f, textFileFor(f)]];
+
+  /// Whether a document is locked, and nobody entered its password.
+  bool isClosed(ScanDocument doc) => doc.lock != null && !_opened.containsKey(doc.id);
+
+  /// The password of a locked document while it is open, for its PDFs.
+  String? passwordOf(String docId) => _opened[docId]?.password;
+
+  /// Runs [action], which uses a document. If it is locked, it closes when the
+  /// last of them is finished.
+  Future<T> use<T>(String docId, Future<T> Function() action) async {
+    _users[docId] = (_users[docId] ?? 0) + 1;
+    try {
+      return await action();
+    } finally {
+      final left = _users[docId]! - 1;
+      left == 0 ? _users.remove(docId) : _users[docId] = left;
+      if (left == 0 && _opened.containsKey(docId)) await _inTurn(() => _close(docId));
+    }
+  }
+
+  /// Opens a locked document, inside [use]. Returns false if this is not its
+  /// password.
+  Future<bool> open(String docId, String password, {OnFiles? onFiles}) => _inTurn(() async {
+        final lock = byId(docId)?.lock;
+        if (lock == null || _opened.containsKey(docId)) return true;
+        final key = await lock.open(password);
+        if (key == null) return false;
+        final sealed = unseal(key, _contents, lock.contents);
+        if (sealed == null) throw const FormatException('The document is damaged');
+        final contents = jsonDecode(utf8.decode(sealed)) as Map<String, dynamic>;
+        try {
+          await openFiles(storage.root.path, lock, key, _withText(lock.files), onFiles: onFiles);
+        } catch (_) {
+          await _clean({...lock.files}, lock);
+          rethrow;
+        }
+        // Asked again, because it can have another name by now.
+        final doc = byId(docId)?.opened(contents);
+        if (doc == null) return true;
+        final pages = [for (final p in doc.pages) ?await storage.existing(p)];
+        _opened[docId] = _Opened(key, password, lock.files);
+        _replace(doc.withPages(pages));
+        return true;
+      });
+
+  /// Locks a document with a password, inside [use].
+  Future<void> lock(String docId, String password, {OnFiles? onFiles}) => _inTurn(() async {
+        if (byId(docId)!.lock != null) throw StateError('This document has a password already');
+        final (lock, key) = await DocumentLock.create(password);
+        final files = byId(docId)!.files;
+        try {
+          await sealFiles(storage.root.path, lock, key, _withText(files), onFiles: onFiles);
+          final doc = byId(docId)!;
+          _opened[docId] = _Opened(key, password, files);
+          _replace(_sealed(doc.copyWith(lock: () => lock, updatedAt: doc.updatedAt)));
+          await _sealNew();
+          await _saveTwice();
+        } catch (_) {
+          _opened.remove(docId);
+          if (byId(docId) case final doc? when doc.lock != null) {
+            _replace(doc.copyWith(lock: () => null, updatedAt: doc.updatedAt));
+            try {
+              await storage.saveDocuments(_docs);
+            } catch (_) {
+              // Its pages stay, so in the worst case the new password opens it.
+            }
+          }
+          for (final file in files) {
+            await storage.deletePageFile(file, lock: lock);
+          }
+          rethrow;
+        }
+      });
+
+  /// Takes the password off a document that is open.
+  Future<void> removeLock(String docId) => _inTurn(() async {
+        final doc = byId(docId)!, lock = doc.lock, opened = _opened[docId];
+        if (lock == null) return;
+        if (opened == null) throw StateError('A closed document has no pages to keep');
+        await keepFiles(storage.root.path, _withText(doc.files));
+        _opened.remove(docId);
+        _replace(doc.copyWith(lock: () => null, updatedAt: doc.updatedAt));
+        try {
+          await _saveTwice();
+        } catch (_) {
+          _opened[docId] = opened;
+          _replace(doc);
+          rethrow;
+        }
+        await _clean(doc.files, lock);
+      });
+
+  Future<void> _close(String docId) async {
+    final opened = _opened[docId], doc = byId(docId);
+    if (opened == null || _users.containsKey(docId)) return;
+    if (doc == null) {
+      _opened.remove(docId);
+      return;
+    }
+    // The text that was read since, and what an earlier error left out.
+    await sealFiles(storage.root.path, doc.lock!, opened.key, _withText(doc.files));
+    if (_users.containsKey(docId)) return;
+    _opened.remove(docId);
+    _replace(byId(docId)!.closed());
+    await storage.saveDocuments(_docs);
+    await _clean(doc.files, doc.lock);
+  }
+
+  /// Puts what is in an open, locked document in its lock. That is all of it
+  /// that gets saved.
+  ScanDocument _sealed(ScanDocument doc) {
+    final lock = doc.lock, opened = _opened[doc.id];
+    if (lock == null) return doc;
+    if (opened == null) {
+      if (doc.pages.isNotEmpty) throw StateError('A closed document can’t get pages');
+      return doc;
+    }
+    final contents = seal(opened.key, _contents, utf8.encode(jsonEncode(doc.contents())));
+    return doc.copyWith(
+      lock: () => lock.around(contents, doc.pages.isEmpty ? const [] : [...doc.files], doc.pages.length),
+      updatedAt: doc.updatedAt,
+    );
+  }
+
+  Future<void> _sealNew() async {
+    for (final MapEntry(key: id, value: opened) in _opened.entries.toList()) {
+      final doc = byId(id);
+      final files = doc?.files.difference(opened.sealed) ?? const {};
+      if (files.isEmpty) continue;
+      await sealFiles(storage.root.path, doc!.lock!, opened.key, files);
+      opened.sealed.addAll(files);
+    }
+  }
+
+  void _replace(ScanDocument doc) {
+    _docs = [for (final d in _docs) d.id == doc.id ? doc : d];
+    notifyListeners();
+  }
+
+  /// The backup is one save behind. After this it doesn't have the document
+  /// from before anymore: readable, or with files that are gone.
+  Future<void> _saveTwice() async {
+    await storage.saveDocuments(_docs);
+    await storage.saveDocuments(_docs);
   }
 
   /// Changes the edits of the given pages, one at a time, always starting from
@@ -51,14 +265,15 @@ class DocumentsStore extends ChangeNotifier {
     Iterable<String> pageIds,
     PageEdits Function(ScanPage page) change, {
     void Function(int done)? onProgress,
-  }) async {
-    var done = 0;
-    for (final id in pageIds.toList()) {
-      final page = _page(docId, id);
-      if (page != null) await _editPage(docId, page, change(page));
-      onProgress?.call(++done);
-    }
-  }
+  }) =>
+      use(docId, () async {
+        var done = 0;
+        for (final id in pageIds.toList()) {
+          final page = _page(docId, id);
+          if (page != null) await _editPage(docId, page, change(page));
+          onProgress?.call(++done);
+        }
+      });
 
   /// Finds the paper in each page and crops to it. Returns how many were found.
   /// Leaves pages alone that were drawn on, or that are one side of a book.
@@ -93,7 +308,20 @@ class DocumentsStore extends ChangeNotifier {
     return (await _render(storage.resolve(page.original).path, edits)).bytes;
   }
 
+  /// The scan with nothing changed but its crop, so that it covers the page.
+  Future<Uint8List> pageBefore(ScanPage page) async {
+    final crop = PageEdits(corners: page.edits.corners);
+    if (crop.isNone) return storage.resolve(page.original).readAsBytes();
+    return (await _render(storage.resolve(page.original).path, crop)).bytes;
+  }
+
+  /// What is different between [before] and the page as it is now.
+  Future<PageChanges> pageChanges(Uint8List before, ScanPage page) =>
+      _findChanges(before, storage.resolve(page.file).path);
+
   // Static, so the isolates don't try to copy the whole store.
+  static Future<PageChanges> _findChanges(Uint8List before, String path) =>
+      Isolate.run(() => findChangesFile(before, path));
   static Future<List<double>?> _detect(String path) => Isolate.run(() => detectDocumentFile(path));
   static Future<Rendered> _render(String path, PageEdits edits) => Isolate.run(() => renderEditsFile(path, edits));
   static Future<Uint8List> _compose(List<String> paths) => Isolate.run(() => composeCardFiles(paths));
@@ -129,7 +357,7 @@ class DocumentsStore extends ChangeNotifier {
         pages: [for (final p in d.pages) p.id == page.id ? p.withImage(file, width, height, edits) : p],
       ),
     );
-    await _deleteOrphans([current]);
+    await _deleteOrphans([current], byId(docId)?.lock);
   }
 
   static String _defaultName([String kind = 'Scan']) {
@@ -183,6 +411,10 @@ class DocumentsStore extends ChangeNotifier {
         pageSize: PageSizeKey.a4,
       );
 
+  /// One sheet of ID photos, on the paper it was made for.
+  Future<ScanDocument> createFromPhotoSheet(Uint8List jpeg, PageSizeKey paper) async =>
+      _create([await storage.storePageBytes(jpeg, 'jpg')], kind: 'ID photo', pageSize: paper);
+
   /// Cuts photos of an open book at the fold. Both pages keep the whole photo
   /// as their original, so the cut can be moved with the crop tool.
   Future<ScanDocument> createFromBook(List<String> imagePaths, {void Function(int done)? onProgress}) async {
@@ -212,23 +444,25 @@ class DocumentsStore extends ChangeNotifier {
     return _create(pages, kind: 'Book');
   }
 
-  Future<void> appendScans(String docId, List<String> imagePaths, {void Function(int done)? onProgress}) async {
-    final pages = await _store(imagePaths, onProgress);
-    await _update(docId, (d) => d.copyWith(pages: [...d.pages, ...pages]));
-  }
+  Future<void> appendScans(String docId, List<String> imagePaths, {void Function(int done)? onProgress}) =>
+      use(docId, () async {
+        final pages = await _store(imagePaths, onProgress);
+        await _update(docId, (d) => d.copyWith(pages: [...d.pages, ...pages]));
+      });
 
   Future<ScanDocument> createFromPdf(Stream<Uint8List> pngPages) async => _create(await _storeRendered(pngPages));
 
   /// Puts pages before the page at [at], where 0 is the first; past the last
   /// page they go at the end. Returns how many were added.
-  Future<int> insertRenderedPages(String docId, Stream<Uint8List> pngPages, {required int at}) async {
-    final pages = await _storeRendered(pngPages);
-    await _update(docId, (d) {
-      final i = at.clamp(0, d.pages.length);
-      return d.copyWith(pages: [...d.pages.take(i), ...pages, ...d.pages.skip(i)]);
-    });
-    return pages.length;
-  }
+  Future<int> insertRenderedPages(String docId, Stream<Uint8List> pngPages, {required int at}) =>
+      use(docId, () async {
+        final pages = await _storeRendered(pngPages);
+        await _update(docId, (d) {
+          final i = at.clamp(0, d.pages.length);
+          return d.copyWith(pages: [...d.pages.take(i), ...pages, ...d.pages.skip(i)]);
+        });
+        return pages.length;
+      });
 
   /// Stores pages one by one as they arrive, so a long PDF is never in memory
   /// as a whole. Keeps nothing if one of them fails.
@@ -251,10 +485,11 @@ class DocumentsStore extends ChangeNotifier {
     if (doc == null) return;
     final removed = doc.pages.where((p) => pageIds.contains(p.id)).toList();
     await _update(docId, (d) => d.copyWith(pages: d.pages.where((p) => !pageIds.contains(p.id)).toList()));
-    await _deleteOrphans(removed);
+    await _deleteOrphans(removed, doc.lock);
   }
 
-  /// Moves the selected pages into a new document and returns it.
+  /// Moves the selected pages into a new document and returns it. It has the
+  /// same password, if there is one.
   Future<ScanDocument> cutPages(String docId, Set<String> pageIds) async {
     final source = byId(docId)!;
     final now = DateTime.now();
@@ -264,6 +499,7 @@ class DocumentsStore extends ChangeNotifier {
       createdAt: now,
       pages: source.pages.where((p) => pageIds.contains(p.id)).toList(),
     );
+    if (_opened[docId] case final opened?) _opened[created.id] = opened;
     await _commit([
       created,
       for (final d in _docs)
@@ -307,9 +543,17 @@ class DocumentsStore extends ChangeNotifier {
   /// Lets someone on the Free plan draw on and sign this document.
   Future<void> unlockMarkup(String docId) => _update(docId, (d) => d.copyWith(markupUnlocked: true));
 
+  /// Lets someone on the Free plan translate this document.
+  Future<void> unlockTranslate(String docId) => _update(docId, (d) => d.copyWith(translateUnlocked: true));
+
+  /// The watermark and page numbers of this document.
+  Future<void> setStamps(String docId, Stamps stamps) => _update(docId, (d) => d.copyWith(stamps: stamps));
+
   Future<void> deleteDocument(String docId) async {
     final doc = byId(docId);
+    if (doc == null) return;
     await _commit(_docs.where((d) => d.id != docId).toList());
-    if (doc != null) await _deleteOrphans(doc.pages);
+    _opened.remove(docId);
+    await _inTurn(() => _clean(doc.files, doc.lock));
   }
 }

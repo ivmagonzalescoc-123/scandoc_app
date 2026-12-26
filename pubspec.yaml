@@ -1,22 +1,26 @@
 name: scandoc
 description: "A new Flutter project."
 publish_to: 'none'
-version: 0.4.1+7
+version: 0.5.1+9
 
 environment:
   sdk: ^3.13.5
 
 dependencies:
   archive: ^4.7.1
+  crypto: ^3.0.8
   cunning_document_scanner: ^3.1.0
   file_picker: ^13.4.1
   flutter:
     sdk: flutter
   flutter_secure_storage: ^11.2.0
   gal: ^3.0.2
+  google_mlkit_selfie_segmentation: ^1.0.3
   google_mlkit_text_recognition: ^1.0.3
+  google_mlkit_translation: ^1.0.3
   http: ^1.6.0
   image: ^4.13.1
+  image_picker: ^1.2.4
   path_provider: ^2.1.6
   pdf: ^3.13.1
   printing: ^5.15.1
@@ -31,11 +35,38 @@ dev_dependencies:
   flutter_test:
     sdk: flutter
   flutter_lints: ^6.0.0
+  pointycastle: ^4.0.0
 flutter:
   uses-material-design: true
   assets:
     - assets/fonts/Roboto-Regular.ttf
+    # The moving picture on the home page, made by design/convert_clip.py.
+    - assets/home/
+    # Google's own badges, which must be shown beside every translation.
+    - assets/google/translate.png
+    - assets/google/translate-white.png
   fonts:
     - family: Figtree
       fonts:
         - asset: assets/fonts/Figtree.ttf
+    # Only for the logo.
+    - family: Poppins
+      fonts:
+        - asset: assets/fonts/Poppins-Bold.ttf
+          weight: 700
+    # For the watermark and page numbers. The PDF gets the same files.
+    - family: StampPlain
+      fonts:
+        - asset: assets/fonts/Roboto-Regular.ttf
+    - family: StampSerif
+      fonts:
+        - asset: assets/fonts/PTSerif-Regular.ttf
+    - family: StampTypewriter
+      fonts:
+        - asset: assets/fonts/CourierPrime-Regular.ttf
+    - family: StampPoster
+      fonts:
+        - asset: assets/fonts/Anton-Regular.ttf
+    - family: StampHandwritten
+      fonts:
+        - asset: assets/fonts/PatrickHand-Regular.ttf

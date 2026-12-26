@@ -15,6 +15,7 @@ import '../widgets/document_actions.dart';
 import '../widgets/filter_strip.dart';
 import '../widgets/glass.dart';
 import '../widgets/page_actions.dart';
+import '../widgets/page_compare.dart';
 import '../widgets/page_grid.dart';
 import 'crop_screen.dart';
 import 'markup_screen.dart';
@@ -45,6 +46,9 @@ class _PageEditorScreenState extends State<PageEditorScreen> with TickerProvider
   late int _index;
   _Panel? _panel = _Panel.filters;
   bool _all = false;
+
+  /// Whether the original is shown with the page. The tools stay in use.
+  bool _comparing = false;
 
   /// Progress text while pages are being processed.
   String? _busy;
@@ -288,7 +292,10 @@ class _PageEditorScreenState extends State<PageEditorScreen> with TickerProvider
 
   void _showAll() {
     _zoom.value = Matrix4.identity();
-    setState(() => _overview = true);
+    setState(() {
+      _overview = true;
+      _comparing = false;
+    });
     _out.animateTo(1, curve: Curves.easeInOutCubic);
   }
 
@@ -324,6 +331,7 @@ class _PageEditorScreenState extends State<PageEditorScreen> with TickerProvider
 
   void _back() {
     if (_selecting) return _stopSelecting();
+    if (_comparing) return setState(() => _comparing = false);
     final doc = _doc;
     if (_overview && doc != null && doc.pages.isNotEmpty) {
       _showPage(doc, _index.clamp(0, doc.pages.length - 1));
@@ -356,7 +364,7 @@ class _PageEditorScreenState extends State<PageEditorScreen> with TickerProvider
     final selected = {for (final p in pages) if (_selected.contains(p.id)) p.id};
 
     return PopScope(
-      canPop: _busy == null && !_selecting && (!_overview || _startedWide || pages.isEmpty),
+      canPop: _busy == null && !_selecting && !_comparing && (!_overview || _startedWide || pages.isEmpty),
       onPopInvokedWithResult: (popped, _) => popped || _busy != null ? null : _back(),
       child: Theme(
         data: darkTheme,
@@ -575,6 +583,28 @@ class _PageEditorScreenState extends State<PageEditorScreen> with TickerProvider
                       );
                     },
                   ),
+                  if (_comparing)
+                    PageCompare(page: page, onClose: () => setState(() => _comparing = false))
+                  else if (!page.edits.isNone && _busy == null)
+                    Positioned(
+                      right: 14,
+                      bottom: 10,
+                      child: FadeTransition(
+                        opacity: ReverseAnimation(CurveTween(curve: const Interval(0, 0.5)).animate(_out)),
+                        child: FilledButton.icon(
+                          onPressed: () => setState(() => _comparing = true),
+                          style: FilledButton.styleFrom(
+                            backgroundColor: Colors.black.withValues(alpha: 0.75),
+                            foregroundColor: Colors.white,
+                            minimumSize: const Size(0, 44),
+                            padding: const EdgeInsets.symmetric(horizontal: 16),
+                            side: const BorderSide(color: Colors.white38),
+                          ),
+                          icon: const Icon(Icons.compare, size: 20),
+                          label: const Text('Compare'),
+                        ),
+                      ),
+                    ),
                   if (_busy != null)
                     ColoredBox(
                       color: Colors.black54,

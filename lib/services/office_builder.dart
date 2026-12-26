@@ -15,12 +15,18 @@ import 'page_text.dart';
 
 /// Writes a Word file (.docx) with the recognized text, to edit it. The layout,
 /// drawings and signatures are not kept. Pages without text become pictures.
-Future<void> writeWord(ScanDocument doc, String rootPath, String path) =>
-    Isolate.run(() => _write(path, (files) => _addWord(files, doc, rootPath)));
+/// [pictures] replaces page images, by the ID of the page, with upright JPEGs.
+Future<void> writeWord(ScanDocument doc, String rootPath, String path, {Map<String, String> pictures = const {}}) =>
+    Isolate.run(() => _write(path, (files) => _addWord(files, doc, rootPath, pictures)));
 
 /// Writes a PowerPoint file (.pptx) with each page as a picture on its own slide.
-Future<void> writePowerPoint(ScanDocument doc, String rootPath, String path) =>
-    Isolate.run(() => _write(path, (files) => _addPowerPoint(files, doc, rootPath)));
+Future<void> writePowerPoint(
+  ScanDocument doc,
+  String rootPath,
+  String path, {
+  Map<String, String> pictures = const {},
+}) =>
+    Isolate.run(() => _write(path, (files) => _addPowerPoint(files, doc, rootPath, pictures)));
 
 /// Every part goes to the disk as soon as it is added, so a long document
 /// doesn't fill the memory. Leaves no file if it fails.
@@ -98,7 +104,7 @@ const _relationships = 'http://schemas.openxmlformats.org/officeDocument/2006/re
 const _drawing = 'http://schemas.openxmlformats.org/drawingml/2006';
 const _xml = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n';
 
-void _addWord(ZipEncoder files, ScanDocument doc, String rootPath) {
+void _addWord(ZipEncoder files, ScanDocument doc, String rootPath, Map<String, String> pictures) {
   final first = layoutPage(doc.pages.first, doc.pageSize, doc.orientation);
   // Very small paper, and "Fit to scan", have no room for text.
   final paper = switch (doc.pageSize) {
@@ -125,7 +131,7 @@ void _addWord(ZipEncoder files, ScanDocument doc, String rootPath) {
     final start = i == 0 ? '' : '<w:pageBreakBefore/>';
     if (pages[i].isEmpty) {
       images.add(i + 1);
-      _addJpeg(files, 'word/media/page${i + 1}.jpg', page, rootPath);
+      _addJpeg(files, 'word/media/page${i + 1}.jpg', page, rootPath, pictures[page.id]);
       final (w, h) = _fit(page, width - 2 * margin, (height - 2 * margin) * 0.95);
       content.write('<w:p><w:pPr>$start</w:pPr><w:r><w:drawing><wp:inline distT="0" distB="0" distL="0" distR="0">'
           '<wp:extent cx="${_emu(w)}" cy="${_emu(h)}"/><wp:docPr id="${i + 1}" name="Page ${i + 1}"/>'
@@ -176,7 +182,7 @@ void _addWord(ZipEncoder files, ScanDocument doc, String rootPath) {
   ]);
 }
 
-void _addPowerPoint(ZipEncoder files, ScanDocument doc, String rootPath) {
+void _addPowerPoint(ZipEncoder files, ScanDocument doc, String rootPath, Map<String, String> pictures) {
   // All slides have the same size, so it follows the paper of the first page.
   final paper = layoutPage(doc.pages.first, doc.pageSize, doc.orientation);
   final scale = 720 / max(paper.pageWidth, paper.pageHeight);
@@ -247,7 +253,7 @@ void _addPowerPoint(ZipEncoder files, ScanDocument doc, String rootPath) {
       ('layout', 'slideLayout', '../slideLayouts/slideLayout1.xml'),
       ('page', 'image', '../media/page$n.jpg'),
     ]);
-    _addJpeg(files, 'ppt/media/page$n.jpg', page, rootPath);
+    _addJpeg(files, 'ppt/media/page$n.jpg', page, rootPath, pictures[page.id]);
   }
 }
 
@@ -284,8 +290,9 @@ String _escape(String text) =>
 
 void _addText(ZipEncoder files, String name, String xml) => files.add(ArchiveFile.string(name, '$_xml$xml'));
 
-void _addJpeg(ZipEncoder files, String name, ScanPage page, String rootPath) {
-  final jpeg = pageAsJpeg('$rootPath/${page.file}', page.rotation);
+void _addJpeg(ZipEncoder files, String name, ScanPage page, String rootPath, String? picture) {
+  final jpeg =
+      picture == null ? pageAsJpeg('$rootPath/${page.file}', page.rotation) : File(picture).readAsBytesSync();
   files.add(ArchiveFile.noCompress(name, jpeg.length, jpeg));
 }
 

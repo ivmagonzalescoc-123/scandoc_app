@@ -7,12 +7,15 @@ import 'package:provider/provider.dart';
 import '../models.dart';
 import '../screens/markup_screen.dart';
 import '../screens/page_editor_screen.dart';
+import '../screens/stamp_screen.dart';
+import '../screens/translate_screen.dart';
 import '../services/ads.dart';
 import '../services/exporter.dart';
 import '../services/page_text.dart';
 import '../state/documents_store.dart';
 import '../state/membership_store.dart';
 import 'common.dart';
+import 'document_lock_dialogs.dart';
 import 'glass.dart';
 import 'paper_preview.dart';
 
@@ -26,19 +29,69 @@ void _snack(BuildContext context, String text) =>
 /// Free exports have a watermark, unless an ad was watched for this document.
 bool hasWatermark(MembershipStore membership, ScanDocument doc) => !membership.hasFullAccess && !doc.watermarkRemoved;
 
-Future<void> exportPdf(BuildContext context, ScanDocument doc, {required bool share}) async {
-  final storage = context.read<DocumentsStore>().storage;
+/// With [password], the PDF only opens with it. A locked document gives its PDFs
+/// its own.
+Future<void> exportPdf(BuildContext context, ScanDocument doc, {required bool share, String? password}) async {
+  final store = context.read<DocumentsStore>(), storage = store.storage;
   final membership = context.read<MembershipStore>();
   final watermark = hasWatermark(membership, doc);
   if (!watermark && !doc.watermarkRemoved) membership.notePremiumUse();
   try {
     final file = await withSteps(context, 'Building PDF…', (say) {
-      return createPdf(doc, storage, watermark: watermark, onPages: _reading(say, then: 'Building PDF…'));
+      return createPdf(
+        doc,
+        storage,
+        watermark: watermark,
+        password: password ?? store.passwordOf(doc.id),
+        onPages: _reading(say, then: 'Building PDF…'),
+      );
     });
     if (context.mounted) await _deliver(context, doc, file, ExportFormat.pdf, share: share);
   } catch (e) {
     if (context.mounted) showMessage(context, 'Could not export PDF', '$e');
   }
+}
+
+/// Asks for a password, and saves or shares a PDF that only opens with it. The
+/// password is not kept.
+Future<void> exportLockedPdf(BuildContext context, ScanDocument doc) async {
+  final choice = await showDialog<_LockedPdf>(
+    context: context,
+    builder: (_) => NewPasswordDialog<_LockedPdf>(
+      title: 'PDF with a password',
+      text: 'The PDF only opens with this password. ScanDoc doesn’t keep it and can’t get it back, so write it down.',
+      actions: [
+        ('Share', (password) => (password: password, share: true)),
+        ('Save', (password) => (password: password, share: false)),
+      ],
+    ),
+  );
+  if (choice == null || !context.mounted) return;
+  await exportPdf(context, doc, share: choice.share, password: choice.password);
+}
+
+typedef _LockedPdf = ({String password, bool share});
+
+/// The watermark and page numbers of this document. [page] is the one to show.
+Future<void> editStamps(BuildContext context, ScanDocument doc, {int page = 0}) =>
+    openPage(context, StampScreen(docId: doc.id, page: page));
+
+/// For Premium, or after an ad for this document.
+Future<void> translateDocument(BuildContext context, ScanDocument doc, {int page = 0}) async {
+  final membership = context.read<MembershipStore>(), store = context.read<DocumentsStore>();
+  if (membership.hasFullAccess) {
+    membership.notePremiumUse();
+  } else if (!doc.translateUnlocked) {
+    if (!await _watchAdOrUpgrade(
+      context,
+      title: 'Translate',
+      premium: 'Translate any document without ads, plus every editing tool.',
+    )) {
+      return;
+    }
+    await store.unlockTranslate(doc.id);
+  }
+  if (context.mounted) await openPage<void>(context, TranslateScreen(docId: doc.id, page: page));
 }
 
 /// Tells which page is being read. That is the slow part, and only needed once.
@@ -61,16 +114,17 @@ Future<void> _deliver(
 }
 
 /// Word and PowerPoint files, for Premium.
-Future<void> exportToOffice(BuildContext context, ScanDocument doc) async =>
+Future<void> exportToOffice(BuildContext context, ScanDocument doc) =>
     requirePremium(context, 'Exporting to Word and PowerPoint', () => _chooseOffice(context, doc));
 
 Future<void> _chooseOffice(BuildContext context, ScanDocument doc) async {
+  if (!await confirmUnprotected(context, doc) || !context.mounted) return;
   final choice = await showGlassSheet<(ExportFormat, bool)>(
     context,
     title: 'Word or PowerPoint',
     builder: (sheet) => [
       for (final (format, share, icon, title, subtitle) in const [
-        (ExportFormat.word, false, Icons.article_outlined, 'Save as Word', 'Text you can edit, without the layout or signatures'),
+        (ExportFormat.word, false, Icons.article_outlined, 'Save as Word', 'Text you can edit, without the layout, signatures or watermark'),
         (ExportFormat.word, true, Icons.ios_share, 'Share as Word', 'Send it, or open it in Google Docs'),
         (ExportFormat.powerPoint, false, Icons.slideshow, 'Save as PowerPoint', 'Every page as a picture on its own slide'),
         (ExportFormat.powerPoint, true, Icons.ios_share, 'Share as PowerPoint', 'Send it, or open it in Google Slides'),
@@ -105,6 +159,7 @@ Future<void> _chooseOffice(BuildContext context, ScanDocument doc) async {
 
 /// Saves [pages], or the whole document, to the phone's photo gallery.
 Future<void> downloadImages(BuildContext context, ScanDocument doc, [List<ScanPage>? pages]) async {
+  if (!await confirmUnprotected(context, doc) || !context.mounted) return;
   final chosen = pages ?? doc.pages;
   final storage = context.read<DocumentsStore>().storage;
   try {
@@ -125,6 +180,7 @@ Future<void> downloadImages(BuildContext context, ScanDocument doc, [List<ScanPa
 }
 
 Future<void> sharePictures(BuildContext context, ScanDocument doc) async {
+  if (!await confirmUnprotected(context, doc) || !context.mounted) return;
   final storage = context.read<DocumentsStore>().storage;
   try {
     await withProgress(context, 'Preparing pictures…', () => shareImages(doc, storage));
@@ -187,13 +243,13 @@ Future<void> offerCleanPdf(BuildContext context, ScanDocument doc) async {
   final store = context.read<DocumentsStore>();
   if (!await _watchAdOrUpgrade(
     context,
-    title: 'Remove the watermark',
-    premium: 'No watermark or ads on any document, plus every editing tool.',
+    title: 'Remove the ScanDoc watermark',
+    premium: 'No ScanDoc watermark or ads on any document, plus every editing tool.',
   )) {
     return;
   }
   await store.removeWatermark(doc.id);
-  if (context.mounted) _snack(context, 'Watermark removed from this document');
+  if (context.mounted) _snack(context, 'ScanDoc watermark removed from this document');
 }
 
 /// Whether this document may be drawn on and signed. On the Free plan it offers
@@ -243,7 +299,7 @@ Future<String?> signDocument(BuildContext context, ScanDocument doc) async {
 
 Future<ScanPage?> _choosePage(BuildContext context, ScanDocument doc) => showGlassSheet<ScanPage>(
       context,
-      title: 'Which page do you want to sign?',
+      title: 'Which page to sign?',
       builder: (sheet) {
         final width = (MediaQuery.sizeOf(sheet).width - 40 - 24) / 3;
         return [
@@ -291,9 +347,8 @@ Future<ScanPage?> _choosePage(BuildContext context, ScanDocument doc) => showGla
       },
     );
 
-Future<void> _editPages(BuildContext context, ScanDocument doc) => Navigator.of(context).push(
-      MaterialPageRoute<void>(builder: (_) => PageEditorScreen(docId: doc.id)),
-    );
+Future<void> _editPages(BuildContext context, ScanDocument doc) =>
+    openPage(context, PageEditorScreen(docId: doc.id));
 
 /// Lets someone on the Free plan choose between an ad and Premium. Returns
 /// whether an ad was watched to the end.
@@ -332,10 +387,11 @@ Future<bool> _watchAdOrUpgrade(BuildContext context, {required String title, req
   }
 }
 
-/// Everything that can be done with a document in the list.
+/// Everything that can be done with a document in the list. What needs the pages
+/// of a locked one asks for its password first.
 Future<void> showDocumentMenu(BuildContext context, ScanDocument doc) async {
   Future<void> delete(BuildContext context, ScanDocument doc) => deleteDocument(context, doc);
-  final hasPages = doc.pages.isNotEmpty;
+  final hasPages = doc.pageCount > 0, locked = doc.lock != null;
   final error = Theme.of(context).colorScheme.error;
   final action = await showGlassSheet<Future<void> Function(BuildContext, ScanDocument)>(
     context,
@@ -352,6 +408,12 @@ Future<void> showDocumentMenu(BuildContext context, ScanDocument doc) async {
           title: const Text('Share PDF'),
           onTap: () => Navigator.pop(sheet, (BuildContext c, ScanDocument d) => exportPdf(c, d, share: true)),
         ),
+        if (!locked)
+          ListTile(
+            leading: const Icon(Icons.password),
+            title: const Text('PDF with a password'),
+            onTap: () => Navigator.pop(sheet, exportLockedPdf),
+          ),
         ListTile(
           leading: const Icon(Icons.article_outlined),
           title: const Text('Word or PowerPoint'),
@@ -372,6 +434,19 @@ Future<void> showDocumentMenu(BuildContext context, ScanDocument doc) async {
           onTap: () => Navigator.pop(sheet, _editPages),
         ),
         ListTile(
+          leading: const Icon(Icons.branding_watermark_outlined),
+          title: const Text('Watermark and page numbers'),
+          onTap: () => Navigator.pop(sheet, (BuildContext c, ScanDocument d) => editStamps(c, d)),
+        ),
+        ListTile(
+          leading: const Icon(Icons.translate),
+          title: const Text('Translate'),
+          subtitle: const Text('Read the text in another language'),
+          trailing:
+              context.read<MembershipStore>().hasFullAccess || doc.translateUnlocked ? null : const PremiumLock(),
+          onTap: () => Navigator.pop(sheet, (BuildContext c, ScanDocument d) => translateDocument(c, d)),
+        ),
+        ListTile(
           leading: const Icon(Icons.image_outlined),
           title: const Text('Download as pictures'),
           subtitle: const Text('Saved to your photo gallery'),
@@ -388,6 +463,18 @@ Future<void> showDocumentMenu(BuildContext context, ScanDocument doc) async {
           onTap: () => Navigator.pop(sheet, showDocumentText),
         ),
         const Divider(),
+        locked
+            ? ListTile(
+                leading: const Icon(Icons.lock_open),
+                title: const Text('Remove the password'),
+                onTap: () => Navigator.pop(sheet, removeDocumentLock),
+              )
+            : ListTile(
+                leading: const Icon(Icons.lock_outline),
+                title: const Text('Lock with a password'),
+                subtitle: const Text('For confidential documents'),
+                onTap: () => Navigator.pop(sheet, lockDocument),
+              ),
       ],
       ListTile(
         leading: const Icon(Icons.edit_outlined),
@@ -401,5 +488,7 @@ Future<void> showDocumentMenu(BuildContext context, ScanDocument doc) async {
       ),
     ],
   );
-  if (action != null && context.mounted) await action(context, doc);
+  if (action == null || !context.mounted) return;
+  if (action == renameDocument || action == delete) return action(context, doc);
+  await withDocument(context, doc, (doc) => action(context, doc));
 }

@@ -51,7 +51,7 @@ void main() {
 
   testWidgets('editing and watermark', (tester) async {
     await pump(tester, const DocumentScreen(docId: 'd'));
-    expect(find.text('Remove watermark'), freeForAll ? findsNothing : findsOneWidget);
+    expect(find.text('Remove ScanDoc watermark'), freeForAll ? findsNothing : findsOneWidget);
     expect(find.text('Download as pictures'), findsOneWidget);
 
     // Joining PDFs is for Premium.
@@ -112,7 +112,7 @@ void main() {
     await pump(tester, const DocumentScreen(docId: 'd'));
     Future<void> watch(Future<bool> Function() ad) async {
       RewardedAds.player = ad;
-      await tester.tap(find.text('Remove watermark'));
+      await tester.tap(find.text('Remove ScanDoc watermark'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Watch a short ad'));
       await tester.pumpAndSettle();
@@ -130,14 +130,14 @@ void main() {
     final doc = store.byId('d')!;
     expect(doc.watermarkRemoved, isTrue);
     expect(ScanDocument.fromJson(doc.toJson()).watermarkRemoved, isTrue);
-    expect(find.text('Remove watermark'), findsNothing);
+    expect(find.text('Remove ScanDoc watermark'), findsNothing);
   }, skip: freeForAll);
 
   testWidgets('upgrade prompts', (tester) async {
     await pump(tester, const HomeScreen());
     expect(find.text('Upgrade'), freeForAll ? findsNothing : findsOneWidget);
-    // Importing a PDF is free; of the scan modes, book and whiteboard are not.
-    expect(find.byIcon(Icons.lock), freeForAll ? findsNothing : findsNWidgets(2));
+    // Importing a PDF is free; of the scan modes, book, whiteboard and ID photo are not.
+    expect(find.byIcon(Icons.lock), freeForAll ? findsNothing : findsNWidgets(3));
     if (!freeForAll) {
       await tester.tap(find.text('Book'));
       await tester.pumpAndSettle();

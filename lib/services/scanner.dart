@@ -55,6 +55,9 @@ Future<List<String>> pickPhotos() async {
   return [for (final f in picked) ?f.path];
 }
 
+/// Lets the user pick one photo. Null if they cancelled.
+Future<Uint8List?> pickPhoto() async => (await FilePicker.pickFile(type: FileType.image))?.readAsBytes();
+
 /// Lets the user pick one photo for their profile. Returns a small square JPEG,
 /// about 20 KB, or null if the user cancelled.
 Future<Uint8List?> pickAvatar() async {

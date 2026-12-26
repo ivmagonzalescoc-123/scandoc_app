@@ -10,6 +10,7 @@ import '../state/membership_store.dart';
 import '../theme.dart';
 import '../widgets/common.dart';
 import '../widgets/document_actions.dart';
+import '../widgets/document_lock_dialogs.dart';
 import '../widgets/glass.dart';
 import '../widgets/page_actions.dart';
 import '../widgets/paper_preview.dart';
@@ -46,7 +47,10 @@ class _DocumentScreenState extends State<DocumentScreen> {
         ),
       );
 
-  void _edit(ScanDocument doc) => _openPage(doc.pages[math.min(_shown.value, doc.pages.length - 1)]);
+  void _edit(ScanDocument doc) => _openPage(doc.pages[_shownPage(doc)]);
+
+  /// The page in the preview, counted from 0.
+  int _shownPage(ScanDocument doc) => math.min(_shown.value, doc.pages.length - 1);
 
   Future<void> _sign(ScanDocument doc) async {
     final page = await signDocument(context, doc);
@@ -65,6 +69,13 @@ class _DocumentScreenState extends State<DocumentScreen> {
     };
     return '$name · $size$turned';
   }
+
+  String _stampSummary(Stamps stamps) => switch ((stamps.watermark, stamps.numbers)) {
+        (null, null) => 'None',
+        (final mark?, null) => '“${mark.text}”',
+        (null, _) => 'Page numbers',
+        (final mark?, _) => '“${mark.text}”, page numbers',
+      };
 
   Future<void> _choosePaper(ScanDocument doc) => showGlassSheet<void>(
         context,
@@ -146,7 +157,15 @@ class _DocumentScreenState extends State<DocumentScreen> {
               tooltip: 'More',
               onSelected: (action) => action(context, doc),
               itemBuilder: (_) => [
+                doc.lock == null
+                    ? const PopupMenuItem(value: lockDocument, child: Text('Lock with a password'))
+                    : const PopupMenuItem(value: removeDocumentLock, child: Text('Remove the password')),
+                if (doc.lock == null) const PopupMenuItem(value: exportLockedPdf, child: Text('PDF with a password')),
                 PopupMenuItem(value: exportToOffice, child: _locked('Word or PowerPoint', fullAccess)),
+                PopupMenuItem(
+                  value: (c, d) => translateDocument(c, d, page: _shownPage(d)),
+                  child: _locked('Translate', fullAccess || doc.translateUnlocked),
+                ),
                 const PopupMenuItem(value: sharePictures, child: Text('Share as pictures')),
                 const PopupMenuItem(value: showDocumentText, child: Text('Copy text')),
               ],
@@ -171,7 +190,17 @@ class _DocumentScreenState extends State<DocumentScreen> {
                     ],
                   ),
                 ),
-                Text(countPages(pages.length), style: TextStyle(color: muted)),
+                Row(
+                  children: [
+                    if (doc.lock != null) ...[Icon(Icons.lock, size: 16, color: muted), const SizedBox(width: 6)],
+                    Expanded(
+                      child: Text(
+                        '${countPages(pages.length)}${doc.lock == null ? '' : ', locked again when you leave'}',
+                        style: TextStyle(color: muted),
+                      ),
+                    ),
+                  ],
+                ),
                 const SizedBox(height: 16),
 
                 // The pages on their paper, exactly as they will be exported.
@@ -192,10 +221,9 @@ class _DocumentScreenState extends State<DocumentScreen> {
                       itemBuilder: (_, i) => Center(
                         child: GestureDetector(
                           onTap: () => _openPage(pages[i]),
-                          child: PaperPreview(
-                            page: pages[i],
-                            pageSize: doc.pageSize,
-                            orientation: doc.orientation,
+                          child: PaperPreview.of(
+                            doc,
+                            i,
                             width: screen.width - 32 - 48,
                             maxHeight: previewHeight,
                             showWatermark: watermark,
@@ -228,6 +256,17 @@ class _DocumentScreenState extends State<DocumentScreen> {
                     onTap: () => _choosePaper(doc),
                   ),
                 ),
+                const SizedBox(height: 8),
+                if (pages.isNotEmpty)
+                  Card(
+                    child: ListTile(
+                      leading: const Icon(Icons.branding_watermark_outlined),
+                      title: const Text('Watermark and page numbers'),
+                      subtitle: Text(_stampSummary(doc.stamps), maxLines: 1, overflow: TextOverflow.ellipsis),
+                      trailing: const Icon(Icons.chevron_right),
+                      onTap: () => editStamps(context, doc, page: _shownPage(doc)),
+                    ),
+                  ),
                 const SizedBox(height: 20),
                 SectionTitle(
                   'Pages',
@@ -259,7 +298,6 @@ class _DocumentScreenState extends State<DocumentScreen> {
               ),
               itemCount: pages.length,
               itemBuilder: (_, i) => _PageThumb(
-                page: pages[i],
                 index: i,
                 doc: doc,
                 width: thumbWidth,
@@ -324,7 +362,7 @@ class _DocumentScreenState extends State<DocumentScreen> {
                           child: TextButton(
                             onPressed: () => offerCleanPdf(context, doc),
                             style: TextButton.styleFrom(foregroundColor: premiumText(context)),
-                            child: const Text('Remove watermark', textAlign: TextAlign.center),
+                            child: const Text('Remove ScanDoc watermark', textAlign: TextAlign.center),
                           ),
                         ),
                     ],
@@ -349,7 +387,6 @@ class _DocumentScreenState extends State<DocumentScreen> {
 /// A page on its paper, small, with its number.
 class _PageThumb extends StatelessWidget {
   const _PageThumb({
-    required this.page,
     required this.index,
     required this.doc,
     required this.width,
@@ -357,7 +394,6 @@ class _PageThumb extends StatelessWidget {
     required this.onLongPress,
   });
 
-  final ScanPage page;
   final int index;
   final ScanDocument doc;
   final double width;
@@ -379,10 +415,9 @@ class _PageThumb extends StatelessWidget {
               SizedBox(
                 height: width * 1.3,
                 child: Center(
-                  child: PaperPreview(
-                    page: page,
-                    pageSize: doc.pageSize,
-                    orientation: doc.orientation,
+                  child: PaperPreview.of(
+                    doc,
+                    index,
                     width: width - 4,
                     maxHeight: width * 1.3 - 4,
                   ),

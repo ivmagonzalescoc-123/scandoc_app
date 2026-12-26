@@ -40,6 +40,13 @@ final emailOnly = <TextInputFormatter>[
   LengthLimitingTextInputFormatter(255),
 ];
 
+/// What every keyboard can type. Other letters can be stored in more than one
+/// way, and then a PDF would not open with the right password.
+final pdfPasswordOnly = <TextInputFormatter>[
+  FilteringTextInputFormatter.allow(RegExp('[ -~]')),
+  LengthLimitingTextInputFormatter(64),
+];
+
 /// Digits, and not more than a number can have.
 List<TextInputFormatter> digitsOnly(int most) =>
     [FilteringTextInputFormatter.digitsOnly, LengthLimitingTextInputFormatter(most)];

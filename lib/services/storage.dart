@@ -9,6 +9,7 @@ import 'package:image/image.dart' as img;
 import 'package:path_provider/path_provider.dart';
 
 import '../models.dart';
+import 'document_lock.dart';
 import 'image_ops.dart';
 import 'page_text.dart';
 
@@ -58,13 +59,13 @@ class Storage {
     return [
       for (final d in backup)
         d.withPages([
-          for (final p in d.pages) ?await _existing(p),
+          for (final p in d.pages) ?await existing(p),
         ]),
     ];
   }
 
   /// The page, its untouched original if only the edited image is gone, or null.
-  Future<ScanPage?> _existing(ScanPage p) async {
+  Future<ScanPage?> existing(ScanPage p) async {
     if (await resolve(p.file).exists()) return p;
     if (p.original == p.file || !await resolve(p.original).exists()) return null;
     final (width, height) = await imageSize(p.original);
@@ -147,17 +148,17 @@ class Storage {
       );
 
   /// Signatures the user saved to use again. They never leave the phone.
-  Future<List<List<List<double>>>> loadSignatures() async {
+  Future<List<Signature>> loadSignatures() async {
     try {
       final data = jsonDecode(await resolve('signatures.json').readAsString()) as List;
-      return [for (final s in data) strokesFromJson(s)];
+      return [for (final s in data) Signature.fromJson(s)];
     } catch (_) {
       return [];
     }
   }
 
-  Future<void> saveSignatures(List<List<List<double>>> signatures) => resolve('signatures.json')
-      .writeAsString(jsonEncode([for (final s in signatures) strokesToJson(s)]), flush: true);
+  Future<void> saveSignatures(List<Signature> signatures) =>
+      resolve('signatures.json').writeAsString(jsonEncode(signatures), flush: true);
 
   /// Saves an edited page. Kept apart from the originals in `pages/`, which are
   /// what documents are rebuilt from if the list is lost.
@@ -179,10 +180,12 @@ class Storage {
     return ScanPage(id: id, file: relative, width: width, height: height);
   }
 
-  /// Deletes a page image and its recognized text.
-  Future<void> deletePageFile(String relativePath) async {
-    for (final f in [resolve(relativePath), resolve(textFileFor(relativePath))]) {
-      if (await f.exists()) await f.delete();
+  /// Deletes a page image and its recognized text. With [lock], those that are
+  /// sealed with it, not the readable ones.
+  Future<void> deletePageFile(String relativePath, {DocumentLock? lock}) async {
+    for (final name in [relativePath, textFileFor(relativePath)]) {
+      final file = resolve(lock?.sealedFile(name) ?? name);
+      if (await file.exists()) await file.delete();
     }
   }
 

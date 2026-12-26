@@ -12,6 +12,8 @@ import 'image_ops.dart';
 import 'office_builder.dart';
 import 'page_text.dart';
 import 'pdf_builder.dart';
+import 'stamp_painter.dart';
+import 'stamps.dart';
 import 'storage.dart';
 
 enum ExportFormat {
@@ -47,21 +49,60 @@ Future<void> _discard(File file) async {
 }
 
 /// Recognizes text on new pages and makes a searchable PDF, to give to
-/// [shareFile] or [saveFile].
-Future<File> createPdf(ScanDocument doc, Storage storage, {required bool watermark, OnPages? onPages}) async {
+/// [shareFile] or [saveFile]. [watermark] is the mark of the Free plan.
+Future<File> createPdf(
+  ScanDocument doc,
+  Storage storage, {
+  required bool watermark,
+  String? password,
+  OnPages? onPages,
+}) async {
   await recognizeText(doc, storage.root.path, onPages: onPages);
   final font = await rootBundle.load('assets/fonts/Roboto-Regular.ttf');
   final file = await _exportFile(ExportFormat.pdf.fileName(doc));
-  await writePdf(doc, storage.root.path, file.path, watermark: watermark, textFont: font);
+  await writePdf(
+    doc,
+    storage.root.path,
+    file.path,
+    watermark: watermark,
+    textFont: font,
+    stampFonts: await stampFonts(doc.stamps),
+    password: password,
+  );
   return file;
 }
+
+/// The font files a document's watermark and page numbers need.
+Future<Map<StampFont, ByteData>> stampFonts(Stamps stamps) async => {
+      for (final font in {
+        ?stamps.watermark?.look.font,
+        if (stamps.numbers case final numbers?) numberLook(numbers, stamps.watermark).font,
+      })
+        font: await rootBundle.load(font.asset),
+    };
 
 /// Null when there is no text to put in a Word file.
 Future<File?> createOffice(ScanDocument doc, Storage storage, ExportFormat format, {OnPages? onPages}) async {
   final word = format == ExportFormat.word;
   if (word && (await documentText(doc, storage, onPages: onPages)).isEmpty) return null;
   final file = await _exportFile(format.fileName(doc));
-  await (word ? writeWord : writePowerPoint)(doc, storage.root.path, file.path);
+  // Only pages that go in as pictures can show the watermark and page number.
+  final pictures = {
+    if (!doc.stamps.isNone)
+      for (final page in doc.pages)
+        if (!word || (readPageText(storage.root.path, page) ?? const []).isEmpty)
+          page.id: '${file.parent.path}/${page.id}.stamped.jpg',
+  };
+  try {
+    for (final page in doc.pages) {
+      if (pictures[page.id] case final path?) await File(path).writeAsBytes(await picture(doc, page, storage));
+    }
+    await (word ? writeWord : writePowerPoint)(doc, storage.root.path, file.path, pictures: pictures);
+  } finally {
+    for (final path in pictures.values) {
+      await _discard(File(path));
+    }
+  }
   return file;
 }
 
@@ -89,7 +130,7 @@ Future<bool> saveImages(ScanDocument doc, List<ScanPage> pages, Storage storage)
   final base = _baseName(doc);
   for (final page in pages) {
     await Gal.putImageBytes(
-      await _jpeg(storage.resolve(page.file).path, page.rotation),
+      await picture(doc, page, storage),
       name: '$base ${doc.pages.indexOf(page) + 1}',
     );
   }
@@ -104,12 +145,19 @@ Future<void> shareImages(ScanDocument doc, Storage storage) async {
   final base = _baseName(doc);
   final files = <XFile>[];
   for (final (i, page) in doc.pages.indexed) {
-    final bytes = await _jpeg(storage.resolve(page.file).path, page.rotation);
+    final bytes = await picture(doc, page, storage);
     final file = File('${dir.path}/$base ${i + 1}.jpg');
     await file.writeAsBytes(bytes, flush: true);
     files.add(XFile(file.path, mimeType: 'image/jpeg'));
   }
   await SharePlus.instance.share(ShareParams(files: files, title: doc.name));
+  await _exportFolder(); // The share sheet made its own copies.
+}
+
+/// A page as it is shared: upright, with the document's own watermark and number.
+Future<Uint8List> picture(ScanDocument doc, ScanPage page, Storage storage) async {
+  final file = storage.resolve(page.file);
+  return doc.stamps.isNone ? _jpeg(file.path, page.rotation) : stampedPicture(doc, page, await file.readAsBytes());
 }
 
 Future<Uint8List> _jpeg(String path, int rotation) => Isolate.run(() => pageAsJpeg(path, rotation));

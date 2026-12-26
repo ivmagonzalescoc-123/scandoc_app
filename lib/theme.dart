@@ -10,6 +10,14 @@ abstract final class Brand {
   static const mist = Color(0xFFE6F1F8);
   static const premium = Color(0xFFD97706);
 
+  // From the brand guide: the logo and the opening.
+  static const midnight = Color(0xFF0B1B3A);
+  static const scanCyan = Color(0xFF00C2EE);
+  static const glowCyan = Color(0xFF7DF3FF);
+  static const deepCyan = Color(0xFF0891C2);
+  static const paper = Color(0xFFF5F9FC);
+  static const line = Color(0xFFC6CFD8);
+
   static const bed = LinearGradient(
     begin: Alignment.bottomLeft,
     end: Alignment.topRight,

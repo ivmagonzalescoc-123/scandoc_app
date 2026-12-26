@@ -46,7 +46,7 @@ class SettingsTab extends StatelessWidget {
   Widget build(BuildContext context) {
     final membership = context.watch<MembershipStore>();
     final docs = context.watch<DocumentsStore>().documents;
-    final pages = docs.fold<int>(0, (sum, d) => sum + d.pages.length);
+    final pages = docs.fold<int>(0, (sum, d) => sum + d.pageCount);
     final limited = membership.limitsPages;
     void open(Widget screen) => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => screen));
 

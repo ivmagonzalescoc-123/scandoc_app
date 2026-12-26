@@ -11,6 +11,11 @@ val releaseKey = Properties().apply {
     rootProject.file("key.properties").takeIf { it.exists() }?.inputStream()?.use { load(it) }
 }
 
+// The kinds of devices this build is for, as `flutter build` and `flutter run` pass them on.
+val builtFor = (findProperty("target-platform") as String?)?.split(",")?.mapNotNull {
+    mapOf("android-arm" to "armeabi-v7a", "android-arm64" to "arm64-v8a", "android-x64" to "x86_64")[it]
+}
+
 android {
     namespace = "com.scandoc.scandoc"
     compileSdk = flutter.compileSdkVersion
@@ -35,6 +40,21 @@ android {
         // flag during build.
         versionCode = flutter.versionCode
         versionName = flutter.versionName
+        // Packages bring libraries for every kind of device. Where the app itself is missing it can't start, so the
+        // others only make the APK larger (41 MB in version 0.5).
+        if (!builtFor.isNullOrEmpty()) {
+            ndk {
+                abiFilters.clear()
+                abiFilters.addAll(builtFor)
+            }
+        }
+    }
+
+    // Packs the libraries, which halves the APK. People download it as it is; a store would pack it by itself.
+    packaging {
+        jniLibs {
+            useLegacyPackaging = true
+        }
     }
 
     signingConfigs {

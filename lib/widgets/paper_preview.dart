@@ -6,10 +6,11 @@ import 'package:provider/provider.dart';
 import '../models.dart';
 import '../services/layout.dart';
 import '../services/pdf_builder.dart';
+import '../services/stamp_painter.dart';
 import '../state/documents_store.dart';
 
 /// Draws a page on its paper exactly as it will be exported: same paper size,
-/// rotation and (for free users) watermark.
+/// rotation, watermark and page number, and (for free users) our own mark.
 class PaperPreview extends StatelessWidget {
   const PaperPreview({
     super.key,
@@ -19,7 +20,25 @@ class PaperPreview extends StatelessWidget {
     required this.width,
     this.maxHeight,
     this.showWatermark = false,
+    this.stamps = const Stamps(),
+    this.index = 0,
+    this.count = 1,
   });
+
+  /// Page [index] of a document, counted from 0.
+  PaperPreview.of(
+    ScanDocument doc,
+    this.index, {
+    super.key,
+    required this.width,
+    this.maxHeight,
+    this.showWatermark = false,
+    Stamps? stamps,
+  })  : page = doc.pages[index],
+        pageSize = doc.pageSize,
+        orientation = doc.orientation,
+        stamps = stamps ?? doc.stamps,
+        count = doc.pages.length;
 
   final ScanPage page;
   final PageSizeKey pageSize;
@@ -29,6 +48,10 @@ class PaperPreview extends StatelessWidget {
   final double width;
   final double? maxHeight;
   final bool showWatermark;
+  final Stamps stamps;
+
+  /// Which page this is, counted from 0, of how many. For the page number.
+  final int index, count;
 
   @override
   Widget build(BuildContext context) {
@@ -70,6 +93,14 @@ class PaperPreview extends StatelessWidget {
               ),
             ),
           ),
+          if (!stamps.isNone)
+            Positioned.fill(
+              child: ExcludeSemantics(
+                child: CustomPaint(
+                  painter: _StampPainter(stamps, index, count, Size(l.pageWidth, l.pageHeight)),
+                ),
+              ),
+            ),
           if (showWatermark && fontSize >= 3)
             Positioned(
               left: 0,
@@ -86,4 +117,24 @@ class PaperPreview extends StatelessWidget {
       ),
     );
   }
+}
+
+class _StampPainter extends CustomPainter {
+  _StampPainter(this.stamps, this.index, this.count, this.paper);
+
+  final Stamps stamps;
+  final int index, count;
+
+  /// Size of the paper in points.
+  final Size paper;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    canvas.scale(size.width / paper.width, size.height / paper.height);
+    paintStamps(canvas, paper, stamps, page: index, pages: count);
+  }
+
+  @override
+  bool shouldRepaint(_StampPainter old) =>
+      old.stamps != stamps || old.index != index || old.count != count || old.paper != paper;
 }

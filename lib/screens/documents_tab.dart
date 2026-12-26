@@ -8,16 +8,21 @@ import 'package:url_launcher/url_launcher.dart';
 import '../config.dart';
 import '../models.dart';
 import '../services/code_scanner.dart';
+import '../services/id_photo.dart';
 import '../services/scanner.dart';
 import '../state/documents_store.dart';
 import '../state/membership_store.dart';
 import '../theme.dart';
 import '../widgets/common.dart';
 import '../widgets/document_actions.dart';
+import '../widgets/document_lock_dialogs.dart';
 import '../widgets/glass.dart';
+import '../widgets/home_clip.dart';
 import '../widgets/news.dart';
 import '../widgets/paper_preview.dart';
+import '../widgets/wordmark.dart';
 import 'document_screen.dart';
+import 'id_photo_screen.dart';
 import 'page_editor_screen.dart';
 
 /// Runs the scanner and reports problems. Returns image paths, or [] if cancelled.
@@ -45,7 +50,8 @@ enum CaptureMode {
   receipt('Receipt', Icons.receipt_long_outlined),
   code('QR code', Icons.qr_code_scanner),
   book('Book', Icons.auto_stories_outlined, isFree: false),
-  whiteboard('Whiteboard', Icons.co_present_outlined, isFree: false);
+  whiteboard('Whiteboard', Icons.co_present_outlined, isFree: false),
+  idPhoto('ID photo', Icons.portrait, isFree: false);
 
   const CaptureMode(this.label, this.icon, {this.isFree = true});
 
@@ -73,6 +79,7 @@ class _DocumentsTabState extends State<DocumentsTab> {
     void run() => switch (mode) {
           CaptureMode.code => _scanCode(),
           CaptureMode.idCard => _scanCard(),
+          CaptureMode.idPhoto => _makeIdPhoto(),
           CaptureMode.book => _capture(
               () => runScanner(context, ScanMode.batch),
               (store, images, progress) => store.createFromBook(images, onProgress: progress),
@@ -96,7 +103,43 @@ class _DocumentsTabState extends State<DocumentsTab> {
               ),
             ),
         };
-    mode.isFree ? run() : requirePremium(context, '${mode.label} scanning', run);
+    final name = mode == CaptureMode.idPhoto ? 'The ID photo maker' : '${mode.label} scanning';
+    mode.isFree ? run() : requirePremium(context, name, run);
+  }
+
+  /// ID photos to print, from one photo of a person.
+  Future<void> _makeIdPhoto() async {
+    final camera = await showGlassSheet<bool>(
+      context,
+      title: 'Make ID photos',
+      builder: (sheet) => [
+        for (final (camera, icon, title, note) in const [
+          (true, Icons.photo_camera_outlined, 'Take a photo', 'Ask someone to take it, from the chest up'),
+          (false, Icons.photo_library_outlined, 'Choose a photo', 'From this phone'),
+        ])
+          ListTile(
+            leading: Icon(icon),
+            title: Text(title),
+            subtitle: Text(note),
+            onTap: () => Navigator.pop(sheet, camera),
+          ),
+      ],
+    );
+    if (camera == null || !mounted) return;
+    try {
+      final picked = camera ? await takePhoto() : await pickPhoto();
+      if (picked == null) return;
+      final photo = await openPhoto(picked);
+      if (!mounted) return photo.dispose();
+      final id = await Navigator.of(context).push(
+        MaterialPageRoute<String>(builder: (_) => IdPhotoScreen(photo: photo)),
+      );
+      if (id == null || !mounted) return;
+      final doc = context.read<DocumentsStore>().byId(id);
+      if (doc != null) _open(doc);
+    } catch (e) {
+      if (mounted) showMessage(context, 'Could not open the photo', '$e');
+    }
   }
 
   /// One side of a card, or the front and then the back. Always makes one page.
@@ -264,17 +307,16 @@ class _DocumentsTabState extends State<DocumentsTab> {
   }
 
   /// Opens a document, with the page editor on top for pages just added.
-  void _open(ScanDocument doc, {bool edit = false}) {
-    final navigator = Navigator.of(context);
-    navigator.push(MaterialPageRoute<void>(builder: (_) => DocumentScreen(docId: doc.id)));
-    if (edit) navigator.push(MaterialPageRoute<void>(builder: (_) => PageEditorScreen(docId: doc.id)));
-  }
+  Future<void> _open(ScanDocument doc, {bool edit = false}) => withDocument(context, doc, (doc) async {
+        final left = openPage<void>(context, DocumentScreen(docId: doc.id));
+        if (edit) openPage<void>(context, PageEditorScreen(docId: doc.id));
+        await left;
+      });
 
   @override
   Widget build(BuildContext context) {
     final docs = context.watch<DocumentsStore>().documents;
     final membership = context.watch<MembershipStore>();
-    final theme = Theme.of(context);
 
     return SafeArea(
       bottom: false,
@@ -286,12 +328,7 @@ class _DocumentsTabState extends State<DocumentsTab> {
               children: [
                 Row(
                   children: [
-                    Expanded(
-                      child: Text(
-                        'ScanDoc',
-                        style: theme.textTheme.headlineMedium,
-                      ),
-                    ),
+                    const Expanded(child: Wordmark()),
                     if (membership.isPremium && !freeForAll)
                       const PremiumBadge()
                     else if (!membership.hasFullAccess)
@@ -330,18 +367,29 @@ class _DocumentsTabState extends State<DocumentsTab> {
                   ],
                 ),
                 const SizedBox(height: 16),
-                Row(
-                  children: [
-                    for (final mode in CaptureMode.values)
-                      if (mode != CaptureMode.code || canScanCodes)
-                        Expanded(
-                          child: _ModeButton(
-                            mode,
-                            locked: !mode.isFree && !membership.hasFullAccess,
-                            onTap: _busy ? null : () => _start(mode),
+                LayoutBuilder(
+                  builder: (context, box) {
+                    final modes = [
+                      for (final mode in CaptureMode.values)
+                        if (mode != CaptureMode.code || canScanCodes) mode,
+                    ];
+                    // Two rows on a phone, so the names stay readable.
+                    final columns = box.maxWidth / modes.length < 72 ? (modes.length / 2).ceil() : modes.length;
+                    return Wrap(
+                      runSpacing: 8,
+                      children: [
+                        for (final mode in modes)
+                          SizedBox(
+                            width: box.maxWidth / columns,
+                            child: _ModeButton(
+                              mode,
+                              locked: !mode.isFree && !membership.hasFullAccess,
+                              onTap: _busy ? null : () => _start(mode),
+                            ),
                           ),
-                        ),
-                  ],
+                      ],
+                    );
+                  },
                 ),
                 if (_busy)
                   const Padding(
@@ -376,15 +424,11 @@ class _DocumentsTabState extends State<DocumentsTab> {
                         width: 46,
                         height: 60,
                         child: Center(
-                          child: doc.pages.isEmpty
-                              ? const Icon(Icons.description_outlined)
-                              : PaperPreview(
-                                  page: doc.pages.first,
-                                  pageSize: doc.pageSize,
-                                  orientation: doc.orientation,
-                                  width: 44,
-                                  maxHeight: 58,
-                                ),
+                          child: doc.lock != null
+                              ? const _LockedPage()
+                              : doc.pages.isEmpty
+                                  ? const Icon(Icons.description_outlined)
+                                  : PaperPreview.of(doc, 0, width: 44, maxHeight: 58),
                         ),
                       ),
                       title: Text(
@@ -394,7 +438,7 @@ class _DocumentsTabState extends State<DocumentsTab> {
                         style: const TextStyle(fontWeight: FontWeight.w600),
                       ),
                       subtitle: Text(
-                        '${countPages(doc.pages.length)}, '
+                        '${countPages(doc.pageCount)}, '
                         '${MaterialLocalizations.of(context).formatShortDate(doc.updatedAt)}',
                       ),
                       trailing: IconButton(
@@ -415,66 +459,77 @@ class _DocumentsTabState extends State<DocumentsTab> {
   }
 }
 
-/// The scanner's glass bed, with a page under the scan line. The line crosses
-/// the page once when the app opens.
+/// The scanner's glass bed: a clip of someone who scans, and the two buttons to
+/// do the same.
 class _ScanBed extends StatelessWidget {
   const _ScanBed({required this.onSingle, required this.onBatch});
 
   final VoidCallback? onSingle, onBatch;
 
+  static const _title = 'Put a page in view', _text = 'ScanDoc finds the edges and straightens it.';
+
   @override
   Widget build(BuildContext context) {
-    final still = MediaQuery.disableAnimationsOf(context);
-    return Container(
-      padding: const EdgeInsets.all(20),
+    final heading = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(_title, style: Theme.of(context).textTheme.headlineSmall?.copyWith(color: Colors.white)),
+        const SizedBox(height: 6),
+        const Text(_text, style: TextStyle(color: Color(0xE6FFFFFF), height: 1.35)),
+      ],
+    );
+    final buttons = Row(
+      children: [
+        Expanded(
+          child: _BedButton(Icons.document_scanner, 'Single scan', onSingle, filled: true),
+        ),
+        const SizedBox(width: 10),
+        Expanded(child: _BedButton(Icons.library_add_outlined, 'Batch scan', onBatch)),
+      ],
+    );
+    return DecoratedBox(
       decoration: BoxDecoration(
         gradient: Brand.bed,
         borderRadius: BorderRadius.circular(28),
         boxShadow: const [BoxShadow(color: Color(0x4D0A6C96), blurRadius: 28, offset: Offset(0, 12))],
       ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Row(
+      child: LayoutBuilder(
+        builder: (context, box) {
+          if (box.maxWidth >= 560) {
+            return Row(
+              children: [
+                SizedBox(width: math.min(box.maxWidth * 0.52, 440), child: const HomeClip(heading: false)),
+                Expanded(
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 20, 24, 20),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [heading, const SizedBox(height: 18), buttons],
+                    ),
+                  ),
+                ),
+              ],
+            );
+          }
+          // There is no room for large text beside the picture.
+          final large = MediaQuery.textScalerOf(context).scale(10) > 13;
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Expanded(
+              Semantics(label: large ? null : '$_title. $_text', child: HomeClip(heading: !large)),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(20, 12, 20, 20),
                 child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    Text(
-                      'Put a page in view',
-                      style: Theme.of(context).textTheme.headlineSmall?.copyWith(color: Colors.white),
-                    ),
-                    const SizedBox(height: 6),
-                    const Text(
-                      'ScanDoc finds the edges and straightens it.',
-                      style: TextStyle(color: Color(0xE6FFFFFF), height: 1.35),
-                    ),
+                    if (large) ...[heading, const SizedBox(height: 18)],
+                    buttons,
                   ],
                 ),
               ),
-              const SizedBox(width: 16),
-              ExcludeSemantics(
-                child: TweenAnimationBuilder<double>(
-                  tween: Tween(begin: still ? 0.58 : 0, end: 0.58),
-                  duration: still ? Duration.zero : const Duration(milliseconds: 1400),
-                  curve: Curves.easeInOutCubic,
-                  builder: (_, at, _) => CustomPaint(size: const Size(92, 104), painter: _PagePainter(at)),
-                ),
-              ),
             ],
-          ),
-          const SizedBox(height: 18),
-          Row(
-            children: [
-              Expanded(
-                child: _BedButton(Icons.document_scanner, 'Single scan', onSingle, filled: true),
-              ),
-              const SizedBox(width: 10),
-              Expanded(child: _BedButton(Icons.library_add_outlined, 'Batch scan', onBatch)),
-            ],
-          ),
-        ],
+          );
+        },
       ),
     );
   }
@@ -522,6 +577,27 @@ class _BedButton extends StatelessWidget {
           ),
         ),
       ),
+    );
+  }
+}
+
+/// Stands for the first page of a document with a password.
+class _LockedPage extends StatelessWidget {
+  const _LockedPage();
+
+  @override
+  Widget build(BuildContext context) {
+    final color = Theme.of(context).colorScheme.primary;
+    return Container(
+      width: 42,
+      height: 56,
+      alignment: Alignment.center,
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: 0.1),
+        borderRadius: BorderRadius.circular(4),
+        border: Border.all(color: color.withValues(alpha: 0.35)),
+      ),
+      child: Icon(Icons.lock, size: 20, color: color, semanticLabel: 'Locked with a password'),
     );
   }
 }
@@ -604,86 +680,6 @@ class _ModeButton extends StatelessWidget {
       ),
     );
   }
-}
-
-/// The page from the app icon, with the scan line [at] 0 (top) to 1 (bottom).
-class _PagePainter extends CustomPainter {
-  _PagePainter(this.at);
-
-  final double at;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final page = Rect.fromLTWH(size.width * 0.12, 0, size.width * 0.76, size.height);
-    const fold = 18.0;
-    final outline = Path()
-      ..moveTo(page.left + 7, page.top)
-      ..lineTo(page.right - fold, page.top)
-      ..lineTo(page.right, page.top + fold)
-      ..lineTo(page.right, page.bottom - 7)
-      ..quadraticBezierTo(page.right, page.bottom, page.right - 7, page.bottom)
-      ..lineTo(page.left + 7, page.bottom)
-      ..quadraticBezierTo(page.left, page.bottom, page.left, page.bottom - 7)
-      ..lineTo(page.left, page.top + 7)
-      ..quadraticBezierTo(page.left, page.top, page.left + 7, page.top);
-    canvas
-      ..drawPath(outline, Paint()..color = Colors.white)
-      ..drawPath(
-        Path()
-          ..moveTo(page.right - fold, page.top)
-          ..lineTo(page.right - fold, page.top + fold)
-          ..lineTo(page.right, page.top + fold)
-          ..close(),
-        Paint()..color = const Color(0xFFC9DCE9),
-      );
-
-    final ink = Paint()
-      ..color = const Color(0xFFB4C5D6)
-      ..strokeWidth = 4
-      ..strokeCap = StrokeCap.round;
-    for (final (i, width) in const [0.45, 0.78, 0.78, 0.55, 0.78, 0.78, 0.4].indexed) {
-      final y = page.top + 18 + i * 12.5;
-      canvas.drawLine(Offset(page.left + 10, y), Offset(page.left + 10 + (page.width - 20) * width, y), ink);
-    }
-
-    // Below the line the page is still in the scanner's light.
-    final y = size.height * at;
-    canvas
-      ..save()
-      ..clipPath(outline)
-      ..drawRect(
-        Rect.fromLTRB(page.left, y, page.right, page.bottom),
-        Paint()
-          ..shader = LinearGradient(
-            begin: Alignment.topCenter,
-            end: Alignment.bottomCenter,
-            colors: [Brand.beam.withValues(alpha: 0.55), Brand.beam.withValues(alpha: 0.08)],
-          ).createShader(Rect.fromLTRB(page.left, y, page.right, math.max(y + 1, page.bottom))),
-      )
-      ..restore();
-    final line = Paint()
-      ..strokeWidth = 4
-      ..strokeCap = StrokeCap.round;
-    canvas
-      ..drawLine(
-        Offset(3, y),
-        Offset(size.width - 3, y),
-        line
-          ..color = const Color(0xFF7CEBFF)
-          ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 6),
-      )
-      ..drawLine(
-        Offset(3, y),
-        Offset(size.width - 3, y),
-        Paint()
-          ..strokeWidth = 2.5
-          ..strokeCap = StrokeCap.round
-          ..color = const Color(0xFFC9F7FF),
-      );
-  }
-
-  @override
-  bool shouldRepaint(_PagePainter old) => old.at != at;
 }
 
 class _EmptyState extends StatelessWidget {

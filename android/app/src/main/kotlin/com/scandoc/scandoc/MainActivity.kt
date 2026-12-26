@@ -6,6 +6,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
+import android.os.Bundle
 import android.provider.DocumentsContract
 import android.provider.Settings
 import android.telephony.TelephonyManager
@@ -25,6 +26,15 @@ import kotlin.concurrent.thread
 class MainActivity : FlutterActivity() {
     /** The file that waits for the user to choose a folder. */
     private var saving: Pair<File, MethodChannel.Result>? = null
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        // Flutter draws the same picture as Android's start screen and goes on from
+        // there, so that one must go at once instead of fading away.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            splashScreen.setOnExitAnimationListener { it.remove() }
+        }
+    }
 
     override fun onResume() {
         super.onResume()

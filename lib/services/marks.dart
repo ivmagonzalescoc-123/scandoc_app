@@ -5,6 +5,7 @@ import 'dart:ui' as ui;
 import 'package:flutter/painting.dart';
 
 import '../models.dart';
+import 'ink.dart';
 import 'storage.dart';
 
 /// Draws marks over a page of this size. Used on the screen and for the saved
@@ -36,25 +37,18 @@ void paintMarks(Canvas canvas, Size page, List<Mark> marks) {
             ..paint(canvas, Offset.zero)
             ..dispose();
         } else {
-          drawSignature(canvas, mark.strokes, size.width, Color(mark.color));
+          drawSignature(canvas, Signature(strokes: mark.strokes, color: mark.color, ink: mark.ink), size.width);
         }
         canvas.restore();
     }
   }
 }
 
-/// Strokes of a signature [width] wide, from the top left.
-void drawSignature(Canvas canvas, List<List<double>> strokes, double width, Color color) {
-  final paint = Paint()
-    ..color = color
-    ..style = PaintingStyle.stroke
-    ..strokeWidth = width * 0.016
-    ..strokeCap = StrokeCap.round
-    ..strokeJoin = StrokeJoin.round;
-  for (final stroke in strokes) {
-    _drawStroke(canvas, stroke, width, width, paint);
-  }
-}
+/// A signature [width] wide, from the top left.
+void drawSignature(Canvas canvas, Signature signature, double width) => canvas.drawPath(
+      inkPath(signature.strokes, signature.ink, width),
+      Paint()..color = Color(signature.color),
+    );
 
 void _drawStroke(Canvas canvas, List<double> stroke, double sx, double sy, Paint paint) {
   final points = [for (var i = 0; i + 1 < stroke.length; i += 2) Offset(stroke[i] * sx, stroke[i + 1] * sy)];
@@ -105,6 +99,7 @@ Mark turnMark(Mark mark, int by) {
             for (final s in mark.strokes)
               [for (var i = 0; i + 1 < s.length; i += 2) ...turn(s[i], s[i + 1])],
           ],
+    ink: mark.ink,
     text: mark.text,
     x: x,
     y: y,
@@ -135,23 +130,31 @@ Size placedSize(Mark mark, Size page) {
   return size;
 }
 
-/// Moves a drawn signature to the top left and makes it 1 wide. Null if there
-/// is hardly anything drawn.
-List<List<double>>? trimSignature(List<List<Offset>> strokes) {
-  final all = [for (final s in strokes) ...s];
-  if (all.length < 2) return null;
-  var area = Rect.fromPoints(all.first, all.first);
-  for (final p in all) {
-    area = area.expandToInclude(Rect.fromPoints(p, p));
+/// Moves a drawn signature to the top left and makes it 1 wide, with its pen.
+/// The points are measured in heights of the signing area. Null if there is
+/// hardly anything drawn.
+Signature? trimSignature(Signature drawn) {
+  double? left, top, right, bottom;
+  for (final s in drawn.strokes) {
+    for (var i = 0; i + 1 < s.length; i += 2) {
+      left = math.min(left ?? s[i], s[i]);
+      right = math.max(right ?? s[i], s[i]);
+      top = math.min(top ?? s[i + 1], s[i + 1]);
+      bottom = math.max(bottom ?? s[i + 1], s[i + 1]);
+    }
   }
-  if (area.longestSide < 20) return null;
-  final width = math.max(area.width, area.height * 0.25);
-  return [
-    for (final s in strokes)
-      [
-        for (final p in s) ...[(p.dx - area.left) / width, (p.dy - area.top) / width],
-      ],
-  ];
+  if (left == null || math.max(right! - left, bottom! - top!) < 0.08) return null;
+  final width = math.max(right - left, (bottom - top) * 0.25);
+  return Signature(
+    strokes: [
+      for (final s in drawn.strokes)
+        [
+          for (var i = 0; i + 1 < s.length; i += 2) ...[(s[i] - left) / width, (s[i + 1] - top) / width],
+        ],
+    ],
+    color: drawn.color,
+    ink: SignatureInk(line: drawn.ink.line, thickness: drawn.ink.thickness / width, forces: drawn.ink.forces),
+  );
 }
 
 /// Puts [marks] on a page image for good.

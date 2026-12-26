@@ -1,3 +1,5 @@
+import 'services/document_lock.dart';
+
 enum PageSizeKey { auto, a3, a4, a5, a6, b4, b5, letter, legal, tabloid, executive, idCard, photo4x6 }
 
 enum PaperOrientation { auto, portrait, landscape }
@@ -16,6 +18,72 @@ enum PageFilter {
 
 enum MarkType { pen, highlight, text, signature }
 
+/// The kinds of pen to sign with.
+enum InkLine {
+  fountain('Ink pen'),
+  ballpoint('Ballpoint'),
+  brush('Brush'),
+  calligraphy('Calligraphy');
+
+  const InkLine(this.label);
+
+  final String label;
+}
+
+/// How the lines of a signature look. They are given their shape when they are
+/// drawn, so all of this can still be changed after signing.
+class SignatureInk {
+  const SignatureInk({this.line = InkLine.fountain, this.thickness = 0.016, this.forces = const []});
+
+  final InkLine line;
+
+  /// Usual width of the lines, as a part of the width of the signature.
+  final double thickness;
+
+  /// How heavy the pen was at each point of each line, from 0 to 1. Empty for
+  /// signatures from before version 0.5.
+  final List<List<double>> forces;
+
+  Map<String, dynamic> toJson() => {
+        'line': line.name,
+        'thickness': (thickness * 100000).round() / 100000,
+        if (forces.isNotEmpty) 'forces': [for (final f in forces) [for (final v in f) (v * 100).round() / 100]],
+      };
+
+  factory SignatureInk.fromJson(dynamic json) => json is! Map
+      ? const SignatureInk()
+      : SignatureInk(
+          line: InkLine.values.asNameMap()[json['line']] ?? InkLine.fountain,
+          thickness: (json['thickness'] as num?)?.toDouble() ?? 0.016,
+          forces: strokesFromJson(json['forces']),
+        );
+}
+
+/// A signature to use again.
+class Signature {
+  const Signature({required this.strokes, this.color = black, this.ink = const SignatureInk()});
+
+  static const black = 0xFF111827;
+
+  /// Lines as x, y pairs from the top left corner, where 1 is the width.
+  final List<List<double>> strokes;
+
+  /// Less than fully opaque for see-through ink.
+  final int color;
+  final SignatureInk ink;
+
+  Map<String, dynamic> toJson() => {'strokes': strokesToJson(strokes), 'color': color, 'ink': ink.toJson()};
+
+  /// Before version 0.5 only the lines were kept.
+  factory Signature.fromJson(dynamic json) => json is List
+      ? Signature(strokes: strokesFromJson(json))
+      : Signature(
+          strokes: strokesFromJson((json as Map)['strokes']),
+          color: json['color'] as int? ?? black,
+          ink: SignatureInk.fromJson(json['ink']),
+        );
+}
+
 /// Something drawn or written on a page. Positions go from 0 to 1 across the
 /// page image as it looks after cropping, before rotation; sizes are parts of
 /// its longest side.
@@ -25,6 +93,7 @@ class Mark {
     required this.color,
     required this.size,
     this.strokes = const [],
+    this.ink = const SignatureInk(),
     this.text = '',
     this.x = 0.5,
     this.y = 0.5,
@@ -40,6 +109,9 @@ class Mark {
   /// Lines as x, y pairs. On the page for a pen or highlighter; for a signature
   /// from its own top left corner, where 1 is its width.
   final List<List<double>> strokes;
+
+  /// Only for a signature.
+  final SignatureInk ink;
   final String text;
 
   /// Middle of a text or signature.
@@ -56,6 +128,7 @@ class Mark {
         color: color ?? this.color,
         size: size ?? this.size,
         strokes: strokes ?? this.strokes,
+        ink: ink,
         text: text ?? this.text,
         x: x ?? this.x,
         y: y ?? this.y,
@@ -67,6 +140,7 @@ class Mark {
         'color': color,
         'size': size,
         if (strokes.isNotEmpty) 'strokes': strokesToJson(strokes),
+        if (type == MarkType.signature) 'ink': ink.toJson(),
         if (text.isNotEmpty) 'text': text,
         'x': x,
         'y': y,
@@ -78,6 +152,7 @@ class Mark {
         color: j['color'] as int,
         size: (j['size'] as num).toDouble(),
         strokes: strokesFromJson(j['strokes']),
+        ink: SignatureInk.fromJson(j['ink']),
         text: j['text'] as String? ?? '',
         x: (j['x'] as num).toDouble(),
         y: (j['y'] as num).toDouble(),
@@ -244,6 +319,204 @@ class ScanPage {
       );
 }
 
+/// Letters for a watermark and page numbers. The app and the PDF use the same
+/// files, so both look the same.
+enum StampFont {
+  plain('Plain', 'StampPlain', 'Roboto-Regular'),
+  serif('Book', 'StampSerif', 'PTSerif-Regular'),
+  typewriter('Typewriter', 'StampTypewriter', 'CourierPrime-Regular'),
+  poster('Poster', 'StampPoster', 'Anton-Regular'),
+  handwritten('Handwritten', 'StampHandwritten', 'PatrickHand-Regular');
+
+  const StampFont(this.label, this.family, this._file);
+
+  final String label, family, _file;
+
+  String get asset => 'assets/fonts/$_file.ttf';
+}
+
+/// How the letters of a watermark or page number look.
+class StampLook {
+  const StampLook({this.font = StampFont.plain, required this.size, required this.opacity, this.color = 0xFF000000});
+
+  final StampFont font;
+
+  /// Height of the letters in points, like in Word.
+  final double size;
+
+  /// 5 to 100 percent.
+  final int opacity;
+  final int color;
+
+  StampLook copyWith({StampFont? font, double? size, int? opacity, int? color}) => StampLook(
+        font: font ?? this.font,
+        size: size ?? this.size,
+        opacity: opacity ?? this.opacity,
+        color: color ?? this.color,
+      );
+
+  Map<String, dynamic> toJson() => {'font': font.name, 'size': size, 'opacity': opacity, 'color': color};
+
+  factory StampLook.fromJson(Map<String, dynamic> j) => StampLook(
+        font: StampFont.values.asNameMap()[j['font']] ?? StampFont.plain,
+        size: (j['size'] as num).toDouble(),
+        opacity: j['opacity'] as int,
+        color: j['color'] as int,
+      );
+}
+
+enum WatermarkDirection {
+  diagonal('Diagonal'),
+  horizontal('Horizontal'),
+  vertical('Vertical'),
+  diagonalDown('Diagonal down');
+
+  const WatermarkDirection(this.label);
+
+  final String label;
+}
+
+enum WatermarkAmount {
+  once('Once'),
+  three('3 times'),
+  everywhere('Fill the page');
+
+  const WatermarkAmount(this.label);
+
+  final String label;
+}
+
+/// Someone's own words over every page. Not the mark of the Free plan.
+class OwnWatermark {
+  const OwnWatermark({
+    required this.text,
+    this.direction = WatermarkDirection.diagonal,
+    this.amount = WatermarkAmount.once,
+    this.look = const StampLook(size: 110, opacity: 35, color: 0xFF6B7280),
+  });
+
+  static const maxLength = 60;
+
+  final String text;
+  final WatermarkDirection direction;
+  final WatermarkAmount amount;
+  final StampLook look;
+
+  OwnWatermark copyWith({String? text, WatermarkDirection? direction, WatermarkAmount? amount, StampLook? look}) =>
+      OwnWatermark(
+        text: text ?? this.text,
+        direction: direction ?? this.direction,
+        amount: amount ?? this.amount,
+        look: look ?? this.look,
+      );
+
+  Map<String, dynamic> toJson() =>
+      {'text': text, 'direction': direction.name, 'amount': amount.name, 'look': look.toJson()};
+
+  factory OwnWatermark.fromJson(Map<String, dynamic> j) => OwnWatermark(
+        text: j['text'] as String,
+        direction: WatermarkDirection.values.asNameMap()[j['direction']] ?? WatermarkDirection.diagonal,
+        amount: WatermarkAmount.values.asNameMap()[j['amount']] ?? WatermarkAmount.once,
+        look: StampLook.fromJson(j['look'] as Map<String, dynamic>),
+      );
+}
+
+enum NumberStyle {
+  number,
+  page,
+  numberOf,
+  pageOf;
+
+  String write(int number, int last) => switch (this) {
+        NumberStyle.number => '$number',
+        NumberStyle.page => 'Page $number',
+        NumberStyle.numberOf => '$number of $last',
+        NumberStyle.pageOf => 'Page $number of $last',
+      };
+}
+
+enum NumberPlace {
+  topLeft('Top left'),
+  topCenter('Top middle'),
+  topRight('Top right'),
+  bottomLeft('Bottom left'),
+  bottomCenter('Bottom middle'),
+  bottomRight('Bottom right');
+
+  const NumberPlace(this.label);
+
+  final String label;
+
+  bool get isTop => index < 3;
+
+  /// -1 for left, 0 for the middle, 1 for right.
+  int get side => index % 3 - 1;
+}
+
+class PageNumbers {
+  const PageNumbers({
+    this.style = NumberStyle.number,
+    this.place = NumberPlace.bottomCenter,
+    this.first = 1,
+    this.likeWatermark = false,
+    this.look = const StampLook(size: 11, opacity: 100),
+  });
+
+  final NumberStyle style;
+  final NumberPlace place;
+
+  /// The number of the first page.
+  final int first;
+
+  /// Takes the font, color and opacity of the watermark, but not its size.
+  final bool likeWatermark;
+  final StampLook look;
+
+  PageNumbers copyWith({NumberStyle? style, NumberPlace? place, int? first, bool? likeWatermark, StampLook? look}) =>
+      PageNumbers(
+        style: style ?? this.style,
+        place: place ?? this.place,
+        first: first ?? this.first,
+        likeWatermark: likeWatermark ?? this.likeWatermark,
+        look: look ?? this.look,
+      );
+
+  Map<String, dynamic> toJson() => {
+        'style': style.name,
+        'place': place.name,
+        'first': first,
+        if (likeWatermark) 'likeWatermark': true,
+        'look': look.toJson(),
+      };
+
+  factory PageNumbers.fromJson(Map<String, dynamic> j) => PageNumbers(
+        style: NumberStyle.values.asNameMap()[j['style']] ?? NumberStyle.number,
+        place: NumberPlace.values.asNameMap()[j['place']] ?? NumberPlace.bottomCenter,
+        first: j['first'] as int? ?? 1,
+        likeWatermark: j['likeWatermark'] as bool? ?? false,
+        look: StampLook.fromJson(j['look'] as Map<String, dynamic>),
+      );
+}
+
+/// What is written over every page when a document is saved or shared. The page
+/// images themselves don't change.
+class Stamps {
+  const Stamps({this.watermark, this.numbers});
+
+  final OwnWatermark? watermark;
+  final PageNumbers? numbers;
+
+  bool get isNone => watermark == null && numbers == null;
+
+  Map<String, dynamic> toJson() =>
+      {if (watermark != null) 'watermark': watermark!.toJson(), if (numbers != null) 'numbers': numbers!.toJson()};
+
+  factory Stamps.fromJson(Map<String, dynamic> j) => Stamps(
+        watermark: j['watermark'] == null ? null : OwnWatermark.fromJson(j['watermark'] as Map<String, dynamic>),
+        numbers: j['numbers'] == null ? null : PageNumbers.fromJson(j['numbers'] as Map<String, dynamic>),
+      );
+}
+
 class ScanDocument {
   ScanDocument({
     required this.id,
@@ -255,6 +528,9 @@ class ScanDocument {
     this.orientation = PaperOrientation.auto,
     this.watermarkRemoved = false,
     this.markupUnlocked = false,
+    this.translateUnlocked = false,
+    this.stamps = const Stamps(),
+    this.lock,
   });
 
   final String id;
@@ -271,51 +547,76 @@ class ScanDocument {
   /// The same, to draw on and sign this document.
   final bool markupUnlocked;
 
+  /// The same, to translate this document.
+  final bool translateUnlocked;
+  final Stamps stamps;
+
+  /// Null without a password. While nobody entered it, the pages above are not
+  /// known, nor anything else but the name and dates.
+  final DocumentLock? lock;
+
+  /// How many pages there are, also while they are locked.
+  int get pageCount => pages.isEmpty ? lock?.pages ?? 0 : pages.length;
+
+  /// The files of the pages, also while they are locked.
+  Set<String> get files => pages.isEmpty ? {...?lock?.files} : {for (final p in pages) ...[p.file, p.original]};
+
   ScanDocument copyWith({
     String? id,
     String? name,
     DateTime? createdAt,
+    DateTime? updatedAt,
     List<ScanPage>? pages,
     PageSizeKey? pageSize,
     PaperOrientation? orientation,
     bool? watermarkRemoved,
     bool? markupUnlocked,
+    bool? translateUnlocked,
+    Stamps? stamps,
+    DocumentLock? Function()? lock,
   }) =>
       ScanDocument(
         id: id ?? this.id,
         name: name ?? this.name,
         createdAt: createdAt ?? this.createdAt,
-        updatedAt: DateTime.now(),
+        updatedAt: updatedAt ?? DateTime.now(),
         pages: pages ?? this.pages,
         pageSize: pageSize ?? this.pageSize,
         orientation: orientation ?? this.orientation,
         watermarkRemoved: watermarkRemoved ?? this.watermarkRemoved,
         markupUnlocked: markupUnlocked ?? this.markupUnlocked,
+        translateUnlocked: translateUnlocked ?? this.translateUnlocked,
+        stamps: stamps ?? this.stamps,
+        lock: lock == null ? this.lock : lock(),
       );
 
   /// Same document with other pages, keeping its modified date.
-  ScanDocument withPages(List<ScanPage> pages) => ScanDocument(
-        id: id,
-        name: name,
-        createdAt: createdAt,
-        updatedAt: updatedAt,
-        pages: pages,
-        pageSize: pageSize,
-        orientation: orientation,
-        watermarkRemoved: watermarkRemoved,
-        markupUnlocked: markupUnlocked,
-      );
+  ScanDocument withPages(List<ScanPage> pages) => copyWith(pages: pages, updatedAt: updatedAt);
 
+  /// What is left of a locked document without its password.
+  ScanDocument closed() => ScanDocument.fromJson(toJson());
+
+  /// The same document with what its lock hid.
+  ScanDocument opened(Map<String, dynamic> contents) => ScanDocument.fromJson({...toJson(), ...contents});
+
+  /// How it is kept on the phone. Of a locked document, that is the lock.
   Map<String, dynamic> toJson() => {
         'id': id,
         'name': name,
         'createdAt': createdAt.toIso8601String(),
         'updatedAt': updatedAt.toIso8601String(),
+        if (lock case final lock?) ...{'pages': const [], 'lock': lock.toJson()} else ...contents(),
+      };
+
+  /// Everything a password hides.
+  Map<String, dynamic> contents() => {
         'pages': pages.map((p) => p.toJson()).toList(),
         'pageSize': pageSize.name,
         'orientation': orientation.name,
         if (watermarkRemoved) 'watermarkRemoved': true,
         if (markupUnlocked) 'markupUnlocked': true,
+        if (translateUnlocked) 'translateUnlocked': true,
+        if (!stamps.isNone) 'stamps': stamps.toJson(),
       };
 
   factory ScanDocument.fromJson(Map<String, dynamic> j) => ScanDocument(
@@ -328,6 +629,9 @@ class ScanDocument {
         orientation: PaperOrientation.values.asNameMap()[j['orientation']] ?? PaperOrientation.auto,
         watermarkRemoved: j['watermarkRemoved'] as bool? ?? false,
         markupUnlocked: j['markupUnlocked'] as bool? ?? false,
+        translateUnlocked: j['translateUnlocked'] as bool? ?? false,
+        stamps: j['stamps'] == null ? const Stamps() : Stamps.fromJson(j['stamps'] as Map<String, dynamic>),
+        lock: j['lock'] == null ? null : DocumentLock.fromJson(j['lock'] as Map<String, dynamic>),
       );
 }
 

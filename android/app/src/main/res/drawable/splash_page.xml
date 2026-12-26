@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The page of the app icon, before it is scanned. lib/screens/opening_screen.dart
+     draws the same one and goes on from here, so change them together. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="88dp"
+    android:height="112dp"
+    android:viewportWidth="88"
+    android:viewportHeight="112">
+    <path
+        android:fillColor="#F5F9FC"
+        android:pathData="M8,0 L64,0 L88,24 L88,104 A8,8 0 0 1 80,112 L8,112 A8,8 0 0 1 0,104 L0,8 A8,8 0 0 1 8,0 Z" />
+    <path
+        android:fillColor="#D5E0EA"
+        android:pathData="M64,0 L64,16 A8,8 0 0 0 72,24 L88,24 Z" />
+</vector>

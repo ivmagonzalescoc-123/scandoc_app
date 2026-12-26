@@ -45,18 +45,20 @@ Future<void> cutPages(BuildContext context, ScanDocument doc, Set<String> ids) a
         'Cut moves pages into a new document, so at least one page has to stay here.');
     return;
   }
-  final created = await context.read<DocumentsStore>().cutPages(doc.id, ids);
-  if (!context.mounted) return;
-  final open = await confirm(
-    context,
-    title: 'Pages cut',
-    body: '${ids.length} ${ids.length == 1 ? 'page was' : 'pages were'} moved to "${created.name}".',
-    action: 'Open',
-    cancel: 'Stay here',
-  );
-  if (open && context.mounted) {
-    Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => DocumentScreen(docId: created.id)));
-  }
+  final store = context.read<DocumentsStore>();
+  final created = await store.cutPages(doc.id, ids);
+  await store.use(created.id, () async {
+    if (!context.mounted) return;
+    final open = await confirm(
+      context,
+      title: 'Pages cut',
+      body: '${ids.length} ${ids.length == 1 ? 'page was' : 'pages were'} moved to "${created.name}".'
+          '${created.lock == null ? '' : ' It has the same password.'}',
+      action: 'Open',
+      cancel: 'Stay here',
+    );
+    if (open && context.mounted) await openPage<void>(context, DocumentScreen(docId: created.id));
+  });
 }
 
 Future<void> filterPages(BuildContext context, ScanDocument doc, Set<String> ids) async {
@@ -114,9 +116,9 @@ Future<void> addPages(BuildContext context, ScanDocument doc) async {
     ],
   );
   if (scan == null || !context.mounted) return;
-  scan
+  await (scan
       ? requirePremium(context, 'Adding pages', () => _addScans(context, doc))
-      : requirePremium(context, 'Joining PDFs into one', () => _addPdfs(context, doc));
+      : requirePremium(context, 'Joining PDFs into one', () => _addPdfs(context, doc)));
 }
 
 void _added(BuildContext context, int pages) =>

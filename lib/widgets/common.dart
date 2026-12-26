@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
@@ -238,6 +240,7 @@ class PasswordField extends StatefulWidget {
     this.check,
     this.error,
     this.autofill,
+    this.formatters,
     this.onChanged,
     this.onSubmitted,
   });
@@ -246,6 +249,7 @@ class PasswordField extends StatefulWidget {
   final String label;
   final String? helper, error, autofill;
   final String? Function(String text)? check;
+  final List<TextInputFormatter>? formatters;
   final ValueChanged<String>? onChanged;
   final VoidCallback? onSubmitted;
 
@@ -262,6 +266,7 @@ class _PasswordFieldState extends State<PasswordField> {
         check: widget.check,
         obscure: _hidden,
         autofill: widget.autofill,
+        formatters: widget.formatters,
         decoration: InputDecoration(
           labelText: widget.label,
           helperText: widget.helper,
@@ -325,6 +330,14 @@ Future<T> withPages<T>(
   return withSteps(context, label(0), (say) => task((done) => say(label(done))));
 }
 
+/// Opens a page, and waits until it has moved off the screen again. A document
+/// it shows can only be closed then.
+Future<T?> openPage<T>(BuildContext context, Widget page) {
+  final route = MaterialPageRoute<T>(builder: (_) => page);
+  Navigator.of(context).push(route);
+  return route.completed;
+}
+
 void openUpgradeOrLogin(BuildContext context) {
   final loggedIn = context.read<MembershipStore>().user != null;
   Navigator.of(context).push(
@@ -335,8 +348,9 @@ void openUpgradeOrLogin(BuildContext context) {
   );
 }
 
-/// Runs [action] for premium members; otherwise leads to login and/or the plans.
-void requirePremium(BuildContext context, String feature, VoidCallback action) async {
+/// Runs [action] for premium members, and waits for it; otherwise leads to login
+/// and/or the plans.
+Future<void> requirePremium(BuildContext context, String feature, FutureOr<void> Function() action) async {
   final membership = context.read<MembershipStore>();
   if (membership.hasFullAccess) {
     membership.notePremiumUse();

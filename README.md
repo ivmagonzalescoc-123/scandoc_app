@@ -16,11 +16,17 @@ To unlock everything for everyone while testing, run with `--dart-define=FREE_FO
 | Filters | Original, B&W | also Magic color, Vivid, Lighten, Grayscale |
 | Scan modes | ID card (one side, or front and back together on one page), receipt, QR codes and barcodes (Android) | also book (split at the fold), whiteboard |
 | Draw, highlight, type and sign on pages | one document per ad watched | ✓ |
+| Compare an edited page with its original | ✓ | ✓ |
 | Download pages as pictures to the gallery, or share them; copy recognized text | ✓ | ✓ |
 | 13 paper sizes (A3 to A6, B4, B5, Letter, Legal, ID card…), portrait or landscape | ✓ | ✓ |
-| Save and share PDF, with searchable text (OCR) | ✓ (small watermark) | ✓ (no watermark) |
+| Save and share PDF, with searchable text (OCR) | ✓ (small ScanDoc watermark) | ✓ (no ScanDoc watermark) |
+| PDF with a password | ✓ | ✓ |
+| Lock a document with a password, also for its PDFs | ✓ | ✓ |
+| Your own watermark and page numbers | ✓ | ✓ |
+| Translate the text of a document | one document per ad watched | ✓ |
+| ID photos, several on one sheet to print | | ✓ |
 | Save and share as Word (text to edit) or PowerPoint (a picture per slide) | | ✓ |
-| Remove the watermark from one document by watching an ad, no account needed | ✓ | not needed |
+| Remove the ScanDoc watermark from one document by watching an ad, no account needed | ✓ | not needed |
 | Brightness, contrast and sharpness; one page or all | | ✓ |
 | Reorder pages, cut selected pages into a new document | | ✓ |
 | Import a PDF as a new document | ✓ | ✓ |
@@ -34,6 +40,18 @@ To unlock everything for everyone while testing, run with `--dart-define=FREE_FO
 - PDFs: built on the device with [`pdf`](https://pub.dev/packages/pdf), on a background isolate. PDF, Word and PowerPoint files are
   written to the disk page by page, so only one page is in memory. A PDF of 160 pages (203 MB) needed 86 MB of memory this way,
   and 1,053 MB before.
+- Passwords: `pdf_password.dart` locks a PDF with AES-256, the strongest kind PDF readers know (PDF 2.0, revision 6). The password is
+  never saved, so a forgotten one can't be brought back. `aes.dart` is our own fast version of the cipher; the tests compare it
+  with the official examples and with `pointycastle`.
+- Own watermark and page numbers: `stamps.dart` decides where they go, for the preview, the PDF and pictures alike. They are added when
+  a document is saved or shared, so the pages themselves never change. The fonts are free to use (SIL Open Font License, see
+  `assets/fonts/*-OFL.txt`). Word only gets them on pages without text.
+- Translating: [`google_mlkit_translation`](https://pub.dev/packages/google_mlkit_translation), on the device. Each language is
+  downloaded once (about 30 MB). [Google's rules](https://developers.google.com/ml-kit/language/translation/translation-terms) ask for
+  its badge, the words "Translate with Google" and a disclaimer, so leave them in. A description in an app store must also say
+  that Google Translate is used.
+- ID photos: [`google_mlkit_selfie_segmentation`](https://pub.dev/packages/google_mlkit_selfie_segmentation) finds the person, on the device,
+  to give the photo a plain background. The phone's own camera app takes the picture, so no camera permission is needed.
 - Saving: on Android, `MainActivity.kt` copies the finished file to the chosen folder. `file_picker` would need the whole file
   in memory, and can end the app with a long PDF.
 - Word and PowerPoint: `office_builder.dart` writes the files itself, offline. Word gets the recognized text in paragraphs,
@@ -65,13 +83,51 @@ Drawings, text and signatures are `Mark`s, kept as lines and text and drawn last
 too. They belong to a place on the cropped page, so cropping again removes them. Saved signatures are in
 `signatures.json` on the phone only.
 
+**Signing** (`signature_screen.dart`) works upright and sideways, with the Turn button. Tablets since Android 16 ignore an app that asks
+to turn, so the screen then turns itself. `ink.dart` gives the lines their shape: it takes the shaking out, makes them thin where the
+finger was fast and wide where it was slow (or follows the pressure of a stylus), and lets them end in a point. What is saved are the
+points and how heavy the pen was, so size, opacity and line type can still be changed until the signature is used, and its color also
+on the page.
+
+**Compare** shows an edited page with its original (`page_compare.dart`): with a divider to slide, side by side, or with the differences
+in color (`page_changes.dart`). The tools stay in use, and every change shows at once.
+
 QR codes are read by Google's code scanner through a small channel in `MainActivity.kt`. It needs no camera permission.
+
+## Documents with a password
+
+"Lock with a password", in the menu of a document, keeps it encrypted on the phone. The list then shows a lock instead of its first page,
+and asks for the password.
+
+- The password makes a key (`password_key.dart`, PBKDF2 with 300,000 rounds, so guessing takes long). It opens the document's own key,
+  which opens the page files, their recognized text and everything else about the pages (`document_lock.dart`, AES-256, with a check
+  that finds any change). Only the name, dates, number of pages and names of the files can be read without it.
+- **Nobody can get a forgotten password back.** The app says so before it locks a document.
+- While a document is open, readable copies of its pages are on the phone, so every tool works as usual. `DocumentsStore.use` counts who
+  uses a document, and deletes the copies when nobody does. If ScanDoc was stopped before that, it does so when it starts again.
+  Switching to another app doesn't lock it.
+- A page file never changes, so an encrypted one beside it is never out of date. New pages are encrypted before the list that names them is
+  saved, and a file is only deleted when its other copy exists.
+- PDFs from a locked document get its password by themselves. Word files, PowerPoint files and pictures can't have one, and the app says so
+  first. Pages cut from it make a document with the same password.
 
 ## Damaged document list
 
 `documents.json` is saved one write at a time, and the previous version is kept as `documents.json.bak`. If the list
 can't be read at launch, it is set aside as `documents.damaged-*.json` and the backup is used, or the list is rebuilt
 from the page images. The user is told when this happens.
+
+## The home page and the opening
+
+- **The clip** on the home page (`home_clip.dart`) is an animated WebP with a see-through background, made from `design/home-scan.webm`.
+  The words in it are written by the app, so they are sharp and can be changed. It plays three times, only while it is in view and
+  nobody scrolls, and is decoded in the background. On phones that are too slow for it, and for people who turned animations off, it is a
+  picture. To convert a changed clip (needs Python with NumPy and Pillow, about 4 minutes):
+  `python design/convert_clip.py path/to/ffmpeg design/home-scan.webm assets/home`. It prints the times for the words in `home_clip.dart`.
+- **The opening** (`opening_screen.dart`) is the page of the icon, with the scan line running down it while ScanDoc loads. Before
+  Flutter can draw, Android shows the same page. So it is drawn in three places, which have to stay the same: `opening_screen.dart`, and
+  `splash_page.xml` (up to Android 11) and `splash_icon.xml` (from Android 12) in `android/app/src/main/res/drawable`.
+- **The name** (`wordmark.dart`) follows the brand guide: Poppins Bold, with other colors on a dark background.
 
 ## Offline first
 
@@ -196,7 +252,14 @@ lib/
     image_ops.dart             Straightening, filters, brightness and contrast
     edge_detector.dart         Finds the paper in a photo
     layout.dart                Paper sizes and image placement (shared by preview and PDF)
-    pdf_builder.dart           PDF writer and watermark
+    pdf_builder.dart           PDF writer and ScanDoc's watermark
+    pdf_password.dart, aes.dart  PDFs with a password
+    document_lock.dart, password_key.dart  Documents with a password
+    stamps.dart, stamp_painter.dart  Someone's own watermark and page numbers
+    marks.dart, ink.dart       Drawings and text on a page, and the lines of a signature
+    page_changes.dart          What is different between a page and its original
+    translator.dart            Translating, and the languages to download
+    id_photo.dart              Background and sheet of ID photos
     office_builder.dart        Word and PowerPoint writer
     exporter.dart              Save / share PDFs, Word, PowerPoint and pictures
     ads.dart                   Rewarded ads
@@ -205,12 +268,13 @@ lib/
     storage.dart               App storage for page images and the document list
     api.dart                   Client for the ScanDoc API
   state/
-    documents_store.dart       Scan, append, cut, remove, rotate, reorder (saved to disk)
+    documents_store.dart       Scan, append, cut, remove, rotate, reorder (saved to disk), lock and open
     membership_store.dart      Account session, offline cache, premium gating
     news_store.dart            Prices, notifications, memos, promotion pictures and new versions
   screens/                     Documents, document editor, inbox, profile, settings, password, login, upgrade
   screens/admin/               Users, subscriptions, vouchers, activity, announcements and revenue, for staff
   widgets/                     Glass surfaces and tab bar, document actions, paper preview
+design/                        What the clip on the home page is made from; not part of the app
 ```
 
 ## Before release

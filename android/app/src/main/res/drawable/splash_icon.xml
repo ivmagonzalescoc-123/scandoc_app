@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- splash_page.xml with the empty space around it that Android 12 and later want. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="288dp"
+    android:height="288dp"
+    android:viewportWidth="288"
+    android:viewportHeight="288">
+    <group
+        android:translateX="100"
+        android:translateY="88">
+        <path
+            android:fillColor="#F5F9FC"
+            android:pathData="M8,0 L64,0 L88,24 L88,104 A8,8 0 0 1 80,112 L8,112 A8,8 0 0 1 0,104 L0,8 A8,8 0 0 1 8,0 Z" />
+        <path
+            android:fillColor="#D5E0EA"
+            android:pathData="M64,0 L64,16 A8,8 0 0 0 72,24 L88,24 Z" />
+    </group>
+</vector>

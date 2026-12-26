@@ -14,9 +14,7 @@ import 'signature_screen.dart';
 
 enum _Tool { move, pen, highlight }
 
-const _inks = [0xFF111827, 0xFF1D4ED8, 0xFFDC2626, 0xFF15803D];
 const _markers = [0xFFFFF176, 0xFFB9F6CA, 0xFFFFC1E3, 0xFFB3E5FC];
-const _inkNames = ['Black', 'Blue', 'Red', 'Green'];
 const _markerNames = ['Yellow', 'Green', 'Pink', 'Blue'];
 
 /// Draw, highlight, type and sign on a page. Pops with its marks, or null if
@@ -42,7 +40,7 @@ class _MarkupScreenState extends State<MarkupScreen> {
   late final Future<Uint8List> _image = context.read<DocumentsStore>().pageWithoutMarks(widget.page);
 
   late _Tool _tool = widget.sign ? _Tool.move : _Tool.pen;
-  int _ink = _inks.first, _marker = _markers.first;
+  int _ink = inkColors.first.$1, _marker = _markers.first;
   double _thickness = 0.004;
   int? _selected;
 
@@ -194,7 +192,7 @@ class _MarkupScreenState extends State<MarkupScreen> {
     var saved = await storage.loadSignatures();
     if (!mounted) return;
 
-    List<List<double>>? chosen;
+    Signature? chosen;
     var draw = saved.isEmpty;
     if (!draw) {
       final pick = await showGlassSheet<int>(
@@ -269,11 +267,18 @@ class _MarkupScreenState extends State<MarkupScreen> {
         MaterialPageRoute<NewSignature>(fullscreenDialog: true, builder: (_) => const SignatureScreen()),
       );
       if (result == null || !mounted) return;
-      chosen = result.strokes;
+      chosen = result.signature;
       if (result.save) await storage.saveSignatures([chosen, ...saved]);
       if (!mounted) return;
     }
-    _place(Mark(type: MarkType.signature, color: _ink, size: 0.26, strokes: chosen!, turns: _turns));
+    _place(Mark(
+      type: MarkType.signature,
+      color: chosen!.color,
+      size: 0.26,
+      strokes: chosen.strokes,
+      ink: chosen.ink,
+      turns: _turns,
+    ));
   }
 
   // ----------------------------------------------------------------- Screen
@@ -393,9 +398,10 @@ class _MarkupScreenState extends State<MarkupScreen> {
   Widget _options() {
     final selected = _selected == null ? null : _marks[_selected!];
     final markers = _tool == _Tool.highlight;
-    final colors = markers ? _markers : _inks;
-    final names = markers ? _markerNames : _inkNames;
-    final current = selected?.color ?? (markers ? _marker : _ink);
+    final colors = markers ? _markers : [for (final (color, _) in inkColors) color];
+    final names = markers ? _markerNames : [for (final (_, name) in inkColors) name];
+    // A see-through signature stays see-through in another color.
+    final current = 0xFF000000 | (selected?.color ?? (markers ? _marker : _ink));
 
     return SizedBox(
       height: 60,
@@ -424,7 +430,10 @@ class _MarkupScreenState extends State<MarkupScreen> {
                   onTap: () => setState(() {
                     if (selected != null) {
                       _remember();
-                      _change(_selected!, selected.copyWith(color: color));
+                      _change(
+                        _selected!,
+                        selected.copyWith(color: selected.color & 0xFF000000 | color & 0xFFFFFF),
+                      );
                     }
                     markers ? _marker = color : _ink = color;
                   }),
@@ -548,18 +557,18 @@ class _MarkupPainter extends CustomPainter {
 }
 
 class _SignaturePreview extends CustomPainter {
-  _SignaturePreview(this.strokes);
+  _SignaturePreview(this.signature);
 
-  final List<List<double>> strokes;
+  final Signature signature;
 
   @override
   void paint(Canvas canvas, Size size) {
-    final aspect = signatureAspect(strokes);
+    final aspect = signatureAspect(signature.strokes);
     final width = math.min(size.width - 32, (size.height - 20) / aspect);
     canvas.translate((size.width - width) / 2, (size.height - width * aspect) / 2);
-    drawSignature(canvas, strokes, width, const Color(0xFF111827));
+    drawSignature(canvas, signature, width);
   }
 
   @override
-  bool shouldRepaint(_SignaturePreview old) => old.strokes != strokes;
+  bool shouldRepaint(_SignaturePreview old) => old.signature != signature;
 }
