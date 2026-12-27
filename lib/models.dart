@@ -684,6 +684,8 @@ class ApiUser {
     this.avatarVersion,
     this.period,
     this.expiresAt,
+    this.freeName,
+    this.freeEndsAt,
     this.firstName,
     this.lastName,
     this.phone,
@@ -714,9 +716,17 @@ class ApiUser {
   /// 'free' or 'premium', as reported by the server at the last sync.
   final String plan;
 
-  /// 'weekly', 'monthly', 'yearly' or 'permanent' while premium.
+  /// 'weekly', 'monthly', 'yearly', 'permanent' or 'free' while premium.
   final String? period;
+
+  /// Free Premium without an end gets a date here too, for phones that are
+  /// offline. [premiumUntil] is the one to show.
   final DateTime? expiresAt;
+
+  /// What staff called the free Premium they turned on, and when it ends, if
+  /// that is known.
+  final String? freeName;
+  final DateTime? freeEndsAt;
 
   /// Premium only counts while the paid period has not ended, so an expired
   /// plan turns free even when the phone is offline.
@@ -726,9 +736,16 @@ class ApiUser {
   /// Permanent Premium has no end date.
   bool get isPermanent => plan == 'premium' && period == 'permanent';
 
+  /// Whether this is Premium that staff turned on for everyone or a group.
+  bool get isFree => plan == 'premium' && period == 'free';
+
+  /// The last moment of Premium, or null if there is none yet.
+  DateTime? get premiumUntil => isFree ? freeEndsAt?.subtract(const Duration(seconds: 1)) : expiresAt;
+
   factory ApiUser.fromJson(Map<String, dynamic> j) {
     final m = j['membership'] as Map<String, dynamic>;
     final expires = m['expires_at'] as String?;
+    final free = m['free'] as Map<String, dynamic>?;
     return ApiUser(
       id: j['id'] as int,
       name: j['name'] as String,
@@ -738,6 +755,8 @@ class ApiUser {
       plan: m['plan'] as String,
       period: m['period'] as String?,
       expiresAt: expires == null ? null : DateTime.parse(expires),
+      freeName: free?['name'] as String?,
+      freeEndsAt: _date(free?['ends_at']),
       firstName: j['first_name'] as String?,
       lastName: j['last_name'] as String?,
       phone: j['phone'] as String?,
@@ -759,6 +778,7 @@ class ApiUser {
           'plan': plan,
           'period': period,
           'expires_at': expiresAt?.toIso8601String(),
+          if (freeName != null) 'free': {'name': freeName, 'ends_at': freeEndsAt?.toUtc().toIso8601String()},
         },
       };
 }
@@ -865,6 +885,48 @@ class Discount {
   final String status;
 }
 
+/// Who gets free Premium. The names are those of the API.
+enum Audience {
+  everyone('Everyone'),
+  newAccounts('New accounts', 'new'),
+  oldAccounts('Old accounts', 'old'),
+  registered('By sign-up date'),
+  active('Active accounts');
+
+  const Audience(this.label, [this._key]);
+
+  final String label;
+  final String? _key;
+
+  String get key => _key ?? name;
+}
+
+/// Premium that an admin turned on for a group of people.
+class FreePremium {
+  FreePremium.fromJson(Map<String, dynamic> j)
+      : id = j['id'] as int,
+        name = j['name'] as String,
+        audience = Audience.values.firstWhere((a) => a.key == j['audience'], orElse: () => Audience.everyone),
+        registeredFrom = _date(j['registered_from']),
+        registeredUntil = _date(j['registered_until'])?.subtract(const Duration(seconds: 1)),
+        activeDays = j['active_days'] as int?,
+        startsAt = _date(j['starts_at'])!,
+        // Like a discount, it ends at midnight after its last day.
+        endsAt = _date(j['ends_at'])?.subtract(const Duration(seconds: 1)),
+        status = j['status'] as String,
+        people = j['people'] as int;
+
+  final int id, people;
+  final String name;
+  final Audience audience;
+  final DateTime? registeredFrom, registeredUntil, endsAt;
+  final int? activeDays;
+  final DateTime startsAt;
+
+  /// 'off', 'planned', 'active' or 'ended'.
+  final String status;
+}
+
 /// A message from staff to everyone with an account.
 class Memo {
   Memo.fromJson(Map<String, dynamic> j)
@@ -948,6 +1010,7 @@ class News {
     this.notices = const [],
     this.banners = const [],
     this.release,
+    this.freePremium,
   });
 
   factory News.fromJson(Map<String, dynamic> j) => News(
@@ -956,6 +1019,13 @@ class News {
         notices: [for (final n in j['notices'] as List? ?? const []) Notice.fromJson(n as Map<String, dynamic>)],
         banners: [for (final b in j['banners'] as List) PromoBanner.fromJson(b as Map<String, dynamic>)],
         release: j['release'] == null ? null : AppRelease.fromJson(j['release'] as Map<String, dynamic>),
+        freePremium: switch (j['free_premium']) {
+          {'name': final String name, 'ends_at': final String? end} => (
+              name: name,
+              until: _date(end)?.subtract(const Duration(seconds: 1)),
+            ),
+          _ => null,
+        },
       );
 
   final Map<String, PlanPrice> prices;
@@ -963,6 +1033,9 @@ class News {
   final List<Notice> notices;
   final List<PromoBanner> banners;
   final AppRelease? release;
+
+  /// What someone gets who makes an account now. Only told without an account.
+  final ({String name, DateTime? until})? freePremium;
 }
 
 /// 'monthly' -> 'Monthly'.

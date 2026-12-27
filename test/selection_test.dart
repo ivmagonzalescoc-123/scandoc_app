@@ -175,6 +175,18 @@ void main() {
       await settle(tester);
     }
 
+    /// Does something after the app did something itself.
+    Future<void> finish(WidgetTester tester, Future<void> Function() action) async {
+      var done = false;
+      Object? error;
+      unawaited(action().then((_) => done = true, onError: (Object e) {
+        error = e;
+        done = true;
+      }));
+      await until(tester, () => done);
+      if (error case final e?) throw e;
+    }
+
     Future<void> hold(WidgetTester tester, String name) async {
       await tester.longPress(find.text(name));
       await settle(tester);
@@ -777,7 +789,7 @@ void main() {
       List<String?> folders() => [for (final doc in docs) store.byId(doc.id)!.folder];
       await hold(tester, 'Rent');
       await tap(tester, find.text('Select all'));
-      await tap(tester, tool('Move'));
+      await tap(tester, tool('Folder'));
       await tap(tester, find.widgetWithText(ListTile, 'Work'));
       await until(tester, () => shows('3 documents moved to “Work”'));
       expect(folders(), ['Work', 'Work', 'Work']);
@@ -786,13 +798,65 @@ void main() {
       expect(folders(), ['Home', 'Work', null]);
     });
 
+    testWidgets('copies go in a folder while the documents stay, also locked ones', (tester) async {
+      await pump(tester, {'Rent': 1, 'Contract': 2});
+      final rent = docs[0].id, contract = docs[1].id;
+      await tester.runAsync(() async {
+        await store.setFolders({rent: 'Home', contract: 'Work'});
+        await store.use(contract, () => store.lock(contract, 'Tama 123'));
+      });
+      await settle(tester);
+      await hold(tester, 'Rent');
+      await tap(tester, find.text('Select all'));
+      await tap(tester, tool('Folder'));
+      await tap(tester, find.text('Copy'));
+      expect(find.textContaining('the folder gets a copy of each'), findsOneWidget);
+      await tap(tester, find.widgetWithText(ListTile, 'Work'));
+      await until(tester, () => shows('2 documents copied to “Work”'));
+      List<String> inFolder(String folder) =>
+          [for (final d in store.documents) if (d.folder == folder) d.name]..sort();
+      expect(inFolder('Home'), ['Rent']);
+      expect(inFolder('Work'), ['Contract', 'Contract (copy)', 'Rent']);
+
+      // Each opens on its own, and changing one leaves the other alone.
+      final copy = store.documents.firstWhere((d) => d.name == 'Contract (copy)').id;
+      await finish(tester, () => store.use(copy, () async {
+            expectSync(await store.open(copy, 'Tama 123'), isTrue);
+            expectSync(store.isClosed(store.byId(contract)!), isTrue);
+            await store.removePages(copy, {store.byId(copy)!.pages.first.id});
+          }));
+      await finish(tester, () => store.use(contract, () async {
+            expectSync(await store.open(contract, 'Tama 123'), isTrue);
+            expectSync(store.byId(contract)!.pages, hasLength(2));
+          }));
+      expect(store.byId(copy)!.pageCount, 1);
+
+      // Deleting the first keeps the pages of its copy.
+      final rentCopy = store.documents.firstWhere((d) => d.name == 'Rent' && d.folder == 'Work');
+      await finish(tester, () => store.deleteDocument(rent));
+      expect(File('${root.path}/${rentCopy.pages.single.file}').existsSync(), isTrue);
+    });
+
+    testWidgets('copying can be undone', (tester) async {
+      await pump(tester, {'Rent': 1});
+      await hold(tester, 'Rent');
+      await tap(tester, tool('Folder'));
+      await tap(tester, find.text('Copy'));
+      await tap(tester, find.text('No folder'));
+      await until(tester, () => shows('Rent (copy)') && shows('Undo'));
+      await tap(tester, find.text('Undo'));
+      await until(tester, () => !shows('Rent (copy)'));
+      expect(store.documents.single.name, 'Rent');
+      expect(File('${root.path}/${docs.single.pages.single.file}').existsSync(), isTrue);
+    });
+
     testWidgets('folders keep documents together', (tester) async {
       await pump(tester, {'Rent': 1, 'Contract': 1, 'Diploma': 1});
       expect(find.byType(FolderRow), findsNothing, reason: 'there is nothing to choose yet');
       await hold(tester, 'Rent');
       await tap(tester, find.text('Contract'));
-      await tap(tester, tool('Move'));
-      expect(find.text('Move 2 documents to'), findsOneWidget);
+      await tap(tester, tool('Folder'));
+      expect(find.text('Move or copy 2 documents to'), findsOneWidget);
       expect(find.text('No folder'), findsNothing);
       await tap(tester, find.text('New folder'));
       await tester.enterText(find.byType(TextField), 'Bahay');
@@ -811,7 +875,7 @@ void main() {
       await tap(tester, find.widgetWithText(ChoiceChip, 'All'));
       expect(find.textContaining('Bahay · 1 page'), findsNWidgets(2));
       await hold(tester, 'Diploma');
-      await tap(tester, tool('Move'));
+      await tap(tester, tool('Folder'));
       await tap(tester, find.text('New folder'));
       await tester.enterText(find.byType(TextField), ' bahay');
       await tap(tester, find.widgetWithText(TextButton, 'Save'));
@@ -911,7 +975,7 @@ void main() {
           expect(find.text('1 selected').hitTestable(), findsOneWidget, reason: reason);
           await tap(tester, find.text('Select all'));
           expect(find.text('Unselect all').hitTestable(), findsOneWidget, reason: reason);
-          for (final label in ['Save', 'Share', 'Merge', 'Move', 'More', 'Delete']) {
+          for (final label in ['Save', 'Share', 'Merge', 'Folder', 'More', 'Delete']) {
             expect(find.text(label).hitTestable(), findsOneWidget, reason: reason);
           }
           await tap(tester, tool('More'));

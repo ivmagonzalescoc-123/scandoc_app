@@ -67,25 +67,21 @@ Future<Uint8List?> pickAvatar() async {
   return picked == null ? null : squarePhoto(await picked.readAsBytes());
 }
 
-/// Lets staff pick a promotion picture. Returns a JPEG the server accepts, or
-/// null if they cancelled.
-Future<Uint8List?> pickBanner() async {
-  final picked = await FilePicker.pickFile(type: FileType.image);
-  return picked == null ? null : bannerPicture(await picked.readAsBytes());
-}
+/// Every promotion picture has this size, so that the home page looks the same
+/// with each of them.
+const bannerSize = ui.Size(1200, 500);
 
-/// Makes a picture at most 1200 pixels wide and high, and small to download.
-Future<Uint8List> bannerPicture(Uint8List picture) async {
+/// Cuts [part] out of a picture and makes it [bannerSize], as a JPEG the server
+/// accepts. The part is in pixels of [source].
+Future<Uint8List> bannerPicture(ui.Image source, ui.Rect part) async {
   const maxBytes = 500 * 1024;
-  final source = await openImage(picture, longest: 1200);
-  final (width, height) = (source.width, source.height);
+  final (width, height) = (bannerSize.width.toInt(), bannerSize.height.toInt());
   final recorder = ui.PictureRecorder();
   ui.Canvas(recorder)
     ..drawColor(const ui.Color(0xFFFFFFFF), ui.BlendMode.src)
-    ..drawImage(source, ui.Offset.zero, ui.Paint());
+    ..drawImageRect(source, part, ui.Offset.zero & bannerSize, ui.Paint()..filterQuality = ui.FilterQuality.medium);
   final small = await recorder.endRecording().toImage(width, height);
   final pixels = (await small.toByteData())!;
-  source.dispose();
   small.dispose();
   final image = img.Image.fromBytes(width: width, height: height, bytes: pixels.buffer, numChannels: 4);
   for (final quality in const [88, 75, 60]) {

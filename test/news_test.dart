@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
@@ -9,6 +10,7 @@ import 'package:http/testing.dart';
 import 'package:image/image.dart' as img;
 import 'package:provider/provider.dart';
 import 'package:scandoc/models.dart';
+import 'package:scandoc/screens/admin/banner_crop_screen.dart';
 import 'package:scandoc/screens/home_screen.dart';
 import 'package:scandoc/screens/inbox_screen.dart';
 import 'package:scandoc/screens/upgrade_screen.dart';
@@ -43,6 +45,12 @@ Map<String, dynamic> _price(int full, [int? price, int percent = 0, String? offe
 Map<String, dynamic> _discount({bool on = true}) => {
       'id': 9, 'name': 'New Year', 'percent': 30, 'period': null, 'first_time_only': false,
       'starts_at': null, 'ends_at': null, 'status': on ? 'active' : 'off', 'created_at': _now.toIso8601String(),
+    };
+
+Map<String, dynamic> _free({bool on = true}) => {
+      'id': 3, 'name': 'Summer', 'audience': 'registered', 'active_days': null, 'people': 12,
+      'registered_from': DateTime(2026).toUtc().toIso8601String(), 'registered_until': DateTime(2027).toUtc().toIso8601String(),
+      'starts_at': _now.toIso8601String(), 'ends_at': null, 'status': on ? 'active' : 'off', 'created_at': _now.toIso8601String(),
     };
 
 void main() {
@@ -86,6 +94,11 @@ void main() {
               'data': [_memo(1, 'Old memo')], 'meta': {'current_page': 1, 'last_page': 1, 'total': 1},
             },
           '/admin/discounts/9' => _discount(on: false),
+          '/admin/free-premium/count' => {'people': 12},
+          '/admin/free-premium' when req.method == 'GET' => {
+              'data': [_free()], 'meta': {'current_page': 1, 'last_page': 1, 'total': 1},
+            },
+          '/admin/free-premium/3' => _free(on: false),
           '/me' => _user(role ?? 'user', id),
           '/auth/login' => {'token': 't', 'user': _user('user', id)},
           _ => <String, Object>{},
@@ -254,18 +267,176 @@ void main() {
     expect(find.bySemanticsLabel('Promotion'), findsOneWidget);
   });
 
-  testWidgets('several promotions fit next to each other', (tester) async {
-    news['banners'] = [
-      {'id': 5, 'width': 24, 'height': 10, 'link': null, 'ends_at': null},
-      {'id': 6, 'width': 10, 'height': 24, 'link': 'https://example.com', 'ends_at': null},
-    ];
+  testWidgets('several promotions take turns, and start again after the last', (tester) async {
+    Map<String, dynamic> banner(int id, int width, int height) =>
+        {'id': id, 'width': width, 'height': height, 'link': null, 'ends_at': null};
+    Finder shown(int n, int of) => find.bySemanticsLabel('Promotion $n of $of');
+    news['banners'] = [banner(5, 24, 10)];
     await open(tester);
-    await tester.drag(find.byType(PageView), const Offset(-300, 0));
+    final alone = tester.getSize(find.byType(PromoBanners)).height;
+
+    // The tall one takes no more room.
+    news['banners'] = [banner(5, 24, 10), banner(6, 10, 24), banner(7, 10, 10)];
+    await open(tester);
+    expect(tester.getSize(find.byType(PromoBanners)).height, closeTo(alone + 14, 1));
+    expect(shown(1, 3), findsOneWidget);
+    Future<void> wait(int seconds) async {
+      await tester.pump(Duration(seconds: seconds));
+      await tester.pumpAndSettle();
+    }
+
+    for (final n in [2, 3, 1]) {
+      await wait(5);
+      expect(shown(n, 3), findsOneWidget);
+    }
+    // Back from the first to the last.
+    await tester.drag(find.byType(PageView), const Offset(300, 0));
     await tester.pumpAndSettle();
-    await tester.tap(find.byTooltip('Close promotion').last);
+    expect(shown(3, 3), findsOneWidget);
+    // Not while someone holds it, or is somewhere else.
+    final finger = await tester.startGesture(tester.getCenter(find.byType(PageView)));
+    await wait(12);
+    expect(shown(3, 3), findsOneWidget);
+    await finger.up();
+    await tester.tap(find.byTooltip('Notifications'));
+    await tester.pumpAndSettle();
+    await wait(12);
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    expect(shown(3, 3), findsOneWidget);
+
+    await tester.tap(find.byTooltip('Close promotion').hitTestable());
+    await tester.pumpAndSettle();
+    expect(shown(1, 2), findsOneWidget);
+    await tester.tap(find.byTooltip('Close promotion').hitTestable());
     await tester.pumpAndSettle();
     expect(find.byType(PageView), findsNothing);
     expect(find.bySemanticsLabel('Promotion'), findsOneWidget);
+    expect(tester.getSize(find.byType(PromoBanners)).height, alone);
+  });
+
+  testWidgets('promotions stay where they are for people who turned animations off', (tester) async {
+    tester.platformDispatcher.accessibilityFeaturesTestValue = const FakeAccessibilityFeatures(disableAnimations: true);
+    addTearDown(tester.platformDispatcher.clearAccessibilityFeaturesTestValue);
+    news['banners'] = [for (final id in [5, 6]) {'id': id, 'width': 24, 'height': 10, 'link': null, 'ends_at': null}];
+    await open(tester);
+    await tester.pump(const Duration(seconds: 12));
+    await tester.pumpAndSettle();
+    expect(find.bySemanticsLabel('Promotion 1 of 2'), findsOneWidget);
+  });
+
+  testWidgets('the chosen part of a photo becomes a banner', (tester) async {
+    // Red on the left, blue on the right, and much too high.
+    final source = img.fill(img.Image(width: 400, height: 600), color: img.ColorRgb8(200, 0, 0));
+    img.fillRect(source, x1: 200, y1: 0, x2: 399, y2: 599, color: img.ColorRgb8(0, 0, 200));
+    final photo = (await tester.runAsync(() => openImage(img.encodePng(source))))!;
+    Uint8List? made;
+    await tester.pumpWidget(MaterialApp(
+      home: Builder(
+        builder: (context) => TextButton(
+          onPressed: () async => made = await Navigator.of(context)
+              .push(MaterialPageRoute<Uint8List>(builder: (_) => BannerCropScreen(photo: photo))),
+          child: const Text('Open'),
+        ),
+      ),
+    ));
+    Future<img.Image> use({Offset? drag, double? slide}) async {
+      made = null;
+      await tester.tap(find.text('Open'));
+      await tester.pumpAndSettle();
+      if (slide != null) await tester.drag(find.byType(Slider), Offset(slide, 0));
+      if (drag != null) await tester.dragFrom(const Offset(400, 200), drag);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Use'));
+      for (var i = 0; i < 100 && made == null; i++) {
+        await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
+        await tester.pump(const Duration(milliseconds: 20));
+      }
+      await tester.pumpAndSettle();
+      return img.decodeJpg(made!)!;
+    }
+
+    bool red(img.Pixel p) => p.r > 150 && p.b < 60;
+    var banner = await use();
+    expect((banner.width, banner.height), (1200, 500));
+    expect((red(banner.getPixel(100, 250)), red(banner.getPixel(1100, 250))), (true, false));
+    // Larger, and moved as far to the right as it goes: only red is left.
+    banner = await use(slide: 200, drag: const Offset(3000, 0));
+    expect((banner.width, banner.height), (1200, 500));
+    expect((red(banner.getPixel(10, 250)), red(banner.getPixel(1190, 250))), (true, true));
+    photo.dispose();
+  });
+
+  testWidgets('an admin turns on free Premium for a group, and off again', (tester) async {
+    Future<void> tap(Finder finder) async {
+      await tester.ensureVisible(finder);
+      await tester.pumpAndSettle();
+      await tester.tap(finder);
+      await tester.pumpAndSettle();
+    }
+
+    await open(tester, role: 'moderator');
+    await tap(find.text('Admin'));
+    expect(find.text('Free Premium'), findsNothing);
+    await open(tester, role: 'admin');
+    await tap(find.text('Admin'));
+    await tap(find.text('Free Premium'));
+    expect(find.textContaining('For accounts made from Jan 1, 2026 to Dec 31, 2026\n12 accounts so far'), findsOneWidget);
+    await tap(find.byType(Switch));
+    expect(jsonDecode(sent.lastWhere((r) => r.method == 'PATCH').body), {'disabled': true});
+
+    await tap(find.text('Turn on'));
+    final start = find.widgetWithText(FilledButton, 'Turn on free Premium');
+    expect(tester.widget<FilledButton>(start).onPressed, isNull);
+    expect(find.textContaining('12 accounts have Premium for free, until'), findsOneWidget);
+    await tester.enterText(find.widgetWithText(TextField, 'Name people see'), 'Christmas');
+    await tap(find.widgetWithText(ChoiceChip, 'Active accounts'));
+    await tap(find.widgetWithText(ChoiceChip, 'Last 7 days'));
+    expect(sent.last.url.queryParameters, {'audience': 'active', 'active_days': '7'});
+    await tap(find.widgetWithText(ChoiceChip, 'By sign-up date'));
+    await tap(find.widgetWithText(ChoiceChip, 'Choose a year'));
+    await tap(find.widgetWithText(ListTile, '2026'));
+    final group = {
+      'audience': 'registered',
+      'registered_from': DateTime(2026).toUtc().toIso8601String(),
+      'registered_until': DateTime(2027).toUtc().toIso8601String(),
+    };
+    expect(sent.last.url.queryParameters, group);
+    await tap(find.widgetWithText(ChoiceChip, 'Until I turn it off'));
+    expect(find.textContaining('until you turn it off'), findsOneWidget);
+    await tap(find.widgetWithText(ChoiceChip, '1 week'));
+    await tap(start);
+    final now = DateTime.now();
+    expect(jsonDecode(sent.lastWhere((r) => r.method == 'POST').body), {
+      'name': 'Christmas', ...group, 'ends_at': DateTime(now.year, now.month, now.day + 7).toUtc().toIso8601String(),
+    });
+    expect(start, findsNothing);
+  });
+
+  testWidgets('free Premium unlocks everything, and newcomers hear about it', (tester) async {
+    final end = _now.add(const Duration(days: 3));
+    news['free_premium'] = {'name': 'Christmas', 'ends_at': end.toIso8601String()};
+    await open(tester, role: null, home: const UpgradeScreen());
+    await tester.scrollUntilVisible(find.textContaining('Make a free account to use it.'), 200);
+    expect(find.text('Christmas'), findsOneWidget);
+    news['free_premium'] = {'name': 'Christmas', 'ends_at': _now.subtract(const Duration(minutes: 1)).toIso8601String()};
+    await open(tester, role: null, home: const UpgradeScreen());
+    expect(find.text('Christmas'), findsNothing);
+
+    ApiUser user(DateTime? ends, DateTime valid) => ApiUser.fromJson({
+          ..._user('user'),
+          'membership': {
+            'plan': 'premium', 'period': 'free', 'expires_at': valid.toIso8601String(),
+            'free': {'name': 'Christmas', 'ends_at': ends?.toIso8601String()},
+          },
+        });
+    final dated = ApiUser.fromJson(jsonDecode(jsonEncode(user(end, end).toJson())) as Map<String, dynamic>);
+    expect((dated.isPremium, dated.isPermanent, dated.isFree, dated.freeName), (true, false, true, 'Christmas'));
+    expect(dated.premiumUntil, end.toLocal().subtract(const Duration(seconds: 1)));
+    // Without an end it isn't shown as ending within a week.
+    final open_ = user(null, _now.add(const Duration(days: 7)));
+    expect((open_.isPremium, open_.premiumUntil), (true, null));
+    expect(user(null, _now.subtract(const Duration(days: 1))).isPremium, isFalse);
   });
 
   testWidgets('the plans show the discount until it ends', (tester) async {
@@ -361,11 +532,13 @@ void main() {
 
   testWidgets('a promotion picture is made small enough to send', (tester) async {
     await tester.runAsync(() async {
-      final large = await bannerPicture(img.encodePng(img.Image(width: 2400, height: 1000)));
-      final result = img.decodeJpg(large)!;
+      final noise = img.noise(img.Image(width: 1200, height: 500), 90);
+      final photo = await openImage(img.encodePng(noise));
+      final jpeg = await bannerPicture(photo, const Rect.fromLTWH(0, 0, 1200, 500));
+      photo.dispose();
+      expect(jpeg.length, lessThan(600 * 1024));
+      final result = img.decodeJpg(jpeg)!;
       expect((result.width, result.height), (1200, 500));
-      final small = img.decodeJpg(await bannerPicture(_picture))!;
-      expect((small.width, small.height), (24, 10));
     });
   });
 }

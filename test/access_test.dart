@@ -52,7 +52,7 @@ void main() {
   testWidgets('editing and watermark', (tester) async {
     await pump(tester, const DocumentScreen(docId: 'd'));
     expect(find.text('Remove ScanDoc watermark'), freeForAll ? findsNothing : findsOneWidget);
-    expect(find.text('Download as pictures'), findsOneWidget);
+    expect(find.text('Save pictures'), findsOneWidget);
 
     // Joining PDFs is for Premium.
     if (!freeForAll) {
@@ -88,12 +88,19 @@ void main() {
 
   testWidgets('Word and PowerPoint need Premium', (tester) async {
     await pump(tester, const DocumentScreen(docId: 'd'));
-    await tester.tap(find.byTooltip('More'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Word or PowerPoint'));
-    await tester.pumpAndSettle();
-    expect(find.text('Premium feature'), freeForAll ? findsNothing : findsOneWidget);
-    expect(find.text('Save as Word'), freeForAll ? findsOneWidget : findsNothing);
+    for (final format in ['Word', 'PowerPoint']) {
+      // Right in the bar, without a menu.
+      await tester.tap(find.text(format));
+      await tester.pumpAndSettle();
+      expect(find.text('Premium feature'), freeForAll ? findsNothing : findsOneWidget);
+      expect(find.text('Save as $format'), freeForAll ? findsOneWidget : findsNothing);
+      if (freeForAll) {
+        await tester.tapAt(const Offset(10, 10));
+      } else {
+        await tester.tap(find.text('Not now'));
+      }
+      await tester.pumpAndSettle();
+    }
   });
 
   testWidgets('only the free filters work without Premium', (tester) async {

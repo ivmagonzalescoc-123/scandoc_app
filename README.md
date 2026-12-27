@@ -29,7 +29,7 @@ To unlock everything for everyone while testing, run with `--dart-define=FREE_FO
 | Your own watermark and page numbers | ✓ | ✓ |
 | Translate the text of a document | one document per ad watched | ✓ |
 | ID photos, several on one sheet to print | | ✓ |
-| Save and share as Word (text to edit) or PowerPoint (a picture per slide) | | ✓ |
+| Save and share as Word (text to edit, laid out like the scan) or PowerPoint (a picture per slide) | | ✓ |
 | Remove the ScanDoc watermark from one document by watching an ad, no account needed | ✓ | not needed |
 | Brightness, contrast and sharpness; one page or all | | ✓ |
 | Reorder pages, cut selected pages into a new document | | ✓ |
@@ -60,8 +60,8 @@ To unlock everything for everyone while testing, run with `--dart-define=FREE_FO
   in memory, and can end the app with a long PDF. Several PDFs at once go to Downloads > ScanDoc without asking: Android would need a
   window for each file, and doesn't let an app have the Downloads folder as a whole. That needs no permission since Android 10; older
   phones ask once.
-- Word and PowerPoint: `office_builder.dart` writes the files itself, offline. Word gets the recognized text in paragraphs,
-  without the layout, tables, drawings or signatures; pages without text become pictures. Google Docs and Slides open both.
+- Word and PowerPoint: `office_builder.dart` and `word_writer.dart` write the files themselves, offline. Word gets the page as it was
+  laid out (see "From a scan to Word"); PowerPoint a picture per slide. Google Docs and Slides open both.
 - Joining PDFs: `add_pages_screen.dart` shows small previews to choose pages and where they go; only the chosen pages
   are rendered in full.
 - Imported PDFs: each page is rendered to an image at 150 dpi (via `printing`), so it can be previewed, rotated and
@@ -126,11 +126,37 @@ Lock, Watermark and page numbers, and Filter. The three dots of a document open 
 - A filter is chosen from pictures of the first page (`filter_picker.dart`, which the page editor uses too). Moving, renaming, filters,
   watermarks and deleting can be undone from the message at the bottom (`showUndo`).
 
+## From a scan to Word
+
+A Word file has the text to edit, and looks like the scan. No AI and no internet is needed: the phone measures the page. `exporter.dart`
+gives `readScan` (`scan_reader.dart`) the recognized words with their places, and the picture with 2200 dots on its longest side, on an
+isolate. The result is a `ScanLayout`, which `word_writer.dart` writes.
+
+1. **Ink** (`page_ink.dart`): the page is made upright, straight and even in light. It finds how dark every spot is compared with the paper,
+   the lines that were drawn, and the color of the paper. A shadow is not a color, because it changes slowly.
+2. **Words** (`scan_words.dart`): what the letters look like. The font is the one of four (Times New Roman, Arial, Calibri, Courier New,
+   `font_widths.dart`) whose letters are as wide as those on the page. Their width gives the size, their strokes tell bold and italic.
+3. **Parts** (`scan_reader.dart`, `scan_paragraphs.dart`): lines that touch are a table, other lines are for writing on or under words. Text
+   beside other text becomes columns. The rest becomes paragraphs, with their sides, tabs, lists and room, which end their lines at the
+   same words.
+4. **Pictures**: what is left is a logo, stamp, signature, photo or colored bar. Each is cut out as its own picture, behind the text, with
+   the letters over it filled up. Something faint is a watermark, and goes in Word's header, so it stays in its place while typing.
+
+- It can't tell more than the page shows: handwriting stays a picture, a watermark made of words too, and other fonts get the nearest of the
+  four. When a page can't be read this way, its text goes in as plain paragraphs, and a page without text as a picture.
+- Text that was read by version 0.6 or older has no places of words, so it is read again for the first Word file.
+- Measured in Word, so change them with care: extra distance between lines goes below them, less is taken from above. Word squeezes the
+  spaces of justified text by up to a quarter to fit one more word. The height of a table row is without the line above it.
+- It was made with 11 drawn pages that were printed, tilted, blurred, shaded or made black and white, and compared in Word: every word was
+  there, on the right page, and mostly within 1 point (a third of a millimeter) of its place.
+
 ## Folders and the trash
 
 Both are kept in the document itself (`folder` and `deletedAt` in `models.dart`), outside of the lock, so they work without its password.
 
 - A folder is a name, and exists for as long as a document is in it. "All" shows every document. New scans go in the folder that is open.
+- "Move or copy to a folder" asks which of the two. A copy is a document of its own with the same page files, so it takes hardly any space.
+  The copy of a locked document has the same password.
 - Deleting puts documents in the trash (`trash_screen.dart`, also under Settings). `DocumentsStore.documents` leaves those out, and
   `byId` still finds them. After 30 days they are deleted when ScanDoc starts.
 
@@ -237,6 +263,13 @@ people, off or expired) and by length. **Export codes** takes every code in the 
 to yet: copied, or as a table for Excel or Google Sheets. A new voucher is either a **code to share**, or goes to
 **chosen people** (up to 100 at once): their Premium starts right away, and time they still had is kept.
 
+### Free Premium
+
+Under Admin > Free Premium, admins turn on Premium for everyone or a group: new accounts, old ones, those registered in a year or between two
+dates, or those who used ScanDoc in the last 7 days, 30 days or year. It ends on a day, or when it is turned off. The page shows how many
+accounts it is for before it starts. People see it under Profile and Premium; those without an account are told to make one. The API works
+out who has it, see `../scandoc-api/README.md`.
+
 ### Announcements
 
 Under Admin > Announce, admins and moderators can:
@@ -245,7 +278,9 @@ Under Admin > Announce, admins and moderators can:
   for first-time subscribers. The largest one counts. A person's own price is on their page under Admin > Users.
 - **Memos:** a message everyone with an account sees once when they open the app, and can read again behind the bell. It says
   if an admin or a moderator wrote it, but not their name.
-- **Banners:** promotion pictures on the home page. The X hides one until the app is opened again (also after 30 minutes in the
+- **Banners:** promotion pictures on the home page, all of 1200 by 500 dots, so they never push the list down. Whoever adds one chooses which
+  part of the picture is shown (`banner_crop_screen.dart`). Several change by themselves every five seconds, in a loop. Older ones of another
+  shape show their middle. The X hides one until the app is opened again (also after 30 minutes in the
   background) or someone logs in. They can open a link.
 - **App updates:** a version and the link to its APK. Older versions ask to update every time the app is opened (again after
   30 minutes in the background), with a "Later" button.
@@ -304,7 +339,12 @@ lib/
     page_changes.dart          What is different between a page and its original
     translator.dart            Translating, and the languages to download
     id_photo.dart              Background and sheet of ID photos
-    office_builder.dart        Word and PowerPoint writer
+    office_builder.dart        PowerPoint writer, and what it shares with Word
+    word_writer.dart           Word writer
+    scan_reader.dart           How a scanned page was laid out: tables, columns, pictures
+    scan_words.dart, scan_paragraphs.dart  Its words and their looks, and its paragraphs
+    page_ink.dart              What is drawn on a page, without its shadows
+    scan_layout.dart, font_widths.dart  The layout itself, and the letter widths of four fonts
     exporter.dart              Save / share PDFs, Word, PowerPoint, pictures and ZIP files, and print
     ads.dart                   Rewarded ads
     device.dart                What the phone tells the API about itself

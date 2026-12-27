@@ -160,7 +160,10 @@ class UserScreen extends StatelessWidget {
             Card(
               child: Column(
                 children: [
-                  ListTile(title: const Text('Plan'), subtitle: Text(plan)),
+                  ListTile(
+                    title: const Text('Plan'),
+                    subtitle: Text(data.freePremium == null ? plan : '$plan\nNow also free Premium: ${data.freePremium}'),
+                  ),
                   ListTile(
                     title: const Text('Price for this person'),
                     subtitle: Text([

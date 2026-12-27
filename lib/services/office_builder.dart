@@ -2,22 +2,35 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:isolate';
 import 'dart:math';
+import 'dart:typed_data';
 
 import 'package:archive/archive_io.dart';
+import 'package:image/image.dart' as img;
 
 import '../models.dart';
+import 'font_widths.dart';
 import 'image_ops.dart';
 import 'layout.dart';
 import 'page_text.dart';
+import 'scan_layout.dart';
+
+part 'word_writer.dart';
 
 // Word and PowerPoint files are zip files with XML inside. Only the parts these
 // programs need to open them are written.
 
-/// Writes a Word file (.docx) with the recognized text, to edit it. The layout,
-/// drawings and signatures are not kept. Pages without text become pictures.
+/// Writes a Word file (.docx) with the recognized text, to edit it. [layouts]
+/// has how each page looks, by its ID, so that it can be made again. A page
+/// without a layout gets only its text, and one without text becomes a picture.
 /// [pictures] replaces page images, by the ID of the page, with upright JPEGs.
-Future<void> writeWord(ScanDocument doc, String rootPath, String path, {Map<String, String> pictures = const {}}) =>
-    Isolate.run(() => _write(path, (files) => _addWord(files, doc, rootPath, pictures)));
+Future<void> writeWord(
+  ScanDocument doc,
+  String rootPath,
+  String path, {
+  Map<String, String> pictures = const {},
+  Map<String, ScanLayout> layouts = const {},
+}) =>
+    Isolate.run(() => _write(path, (files) => _WordWriter(files, doc, rootPath, pictures, layouts).write()));
 
 /// Writes a PowerPoint file (.pptx) with each page as a picture on its own slide.
 Future<void> writePowerPoint(
@@ -104,84 +117,6 @@ const _relationships = 'http://schemas.openxmlformats.org/officeDocument/2006/re
 const _drawing = 'http://schemas.openxmlformats.org/drawingml/2006';
 const _xml = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n';
 
-void _addWord(ZipEncoder files, ScanDocument doc, String rootPath, Map<String, String> pictures) {
-  final first = layoutPage(doc.pages.first, doc.pageSize, doc.orientation);
-  // Very small paper, and "Fit to scan", have no room for text.
-  final paper = switch (doc.pageSize) {
-    PageSizeKey.auto || PageSizeKey.a6 || PageSizeKey.idCard || PageSizeKey.photo4x6 => PageSizeKey.a4,
-    final size => size,
-  };
-  final landscape = first.pageWidth > first.pageHeight;
-  final (short, long) = paperSizes[paper]!;
-  final (width, height) = landscape ? (long, short) : (short, long);
-  final margin = short * 0.12;
-
-  final pages = [
-    for (final page in doc.pages)
-      [
-        for (final p in joinLines(readPageText(rootPath, page) ?? const []))
-          (text: p.text, size: p.height * _pointsPerPixel(page, doc) * 0.9),
-      ],
-  ];
-  final body = _usualSize([for (final page in pages) ...page]);
-
-  final content = StringBuffer();
-  final images = <int>[];
-  for (final (i, page) in doc.pages.indexed) {
-    final start = i == 0 ? '' : '<w:pageBreakBefore/>';
-    if (pages[i].isEmpty) {
-      images.add(i + 1);
-      _addJpeg(files, 'word/media/page${i + 1}.jpg', page, rootPath, pictures[page.id]);
-      final (w, h) = _fit(page, width - 2 * margin, (height - 2 * margin) * 0.95);
-      content.write('<w:p><w:pPr>$start</w:pPr><w:r><w:drawing><wp:inline distT="0" distB="0" distL="0" distR="0">'
-          '<wp:extent cx="${_emu(w)}" cy="${_emu(h)}"/><wp:docPr id="${i + 1}" name="Page ${i + 1}"/>'
-          '<a:graphic><a:graphicData uri="$_drawing/picture"><pic:pic><pic:nvPicPr>'
-          '<pic:cNvPr id="${i + 1}" name="Page ${i + 1}"/><pic:cNvPicPr/></pic:nvPicPr>'
-          '<pic:blipFill><a:blip r:embed="page${i + 1}"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill>'
-          '<pic:spPr>${_box(0, 0, w, h)}</pic:spPr></pic:pic></a:graphicData></a:graphic>'
-          '</wp:inline></w:drawing></w:r></w:p>');
-    }
-    for (final (n, paragraph) in pages[i].indexed) {
-      // Sizes read from a scan vary a little; only clearly larger text differs.
-      final size = paragraph.size < body * 1.25 ? null : min(paragraph.size.round(), 36);
-      content.write('<w:p>${n == 0 && i > 0 ? '<w:pPr>$start</w:pPr>' : ''}<w:r>'
-          '${size == null ? '' : '<w:rPr><w:sz w:val="${size * 2}"/><w:szCs w:val="${size * 2}"/></w:rPr>'}'
-          '<w:t xml:space="preserve">${_escape(paragraph.text)}</w:t></w:r></w:p>');
-    }
-  }
-
-  const word = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
-  const type = 'application/vnd.openxmlformats-officedocument.wordprocessingml';
-  int twips(double points) => (points * 20).round();
-  _addPackage(files, 'word/document.xml', {
-    'word/document.xml': '$type.document.main+xml',
-    'word/styles.xml': '$type.styles+xml',
-  });
-  _addText(
-    files,
-    'word/document.xml',
-    '<w:document xmlns:w="$word" xmlns:r="$_relationships" xmlns:wp="$_drawing/wordprocessingDrawing" '
-        'xmlns:a="$_drawing/main" xmlns:pic="$_drawing/picture"><w:body>$content<w:sectPr>'
-        '<w:pgSz w:w="${twips(width)}" w:h="${twips(height)}"${landscape ? ' w:orient="landscape"' : ''}/>'
-        '<w:pgMar w:top="${twips(margin)}" w:right="${twips(margin)}" w:bottom="${twips(margin)}" '
-        'w:left="${twips(margin)}" w:header="0" w:footer="0" w:gutter="0"/></w:sectPr></w:body></w:document>',
-  );
-  _addText(
-    files,
-    'word/styles.xml',
-    '<w:styles xmlns:w="$word"><w:docDefaults><w:rPrDefault><w:rPr>'
-        '<w:rFonts w:ascii="Arial" w:hAnsi="Arial" w:eastAsia="Arial" w:cs="Arial"/>'
-        '<w:sz w:val="${body * 2}"/><w:szCs w:val="${body * 2}"/></w:rPr></w:rPrDefault>'
-        '<w:pPrDefault><w:pPr><w:spacing w:after="120" w:line="264" w:lineRule="auto"/></w:pPr></w:pPrDefault>'
-        '</w:docDefaults><w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/>'
-        '</w:style></w:styles>',
-  );
-  _addLinks(files, 'word/_rels/document.xml.rels', [
-    ('styles', 'styles', 'styles.xml'),
-    for (final n in images) ('page$n', 'image', 'media/page$n.jpg'),
-  ]);
-}
-
 void _addPowerPoint(ZipEncoder files, ScanDocument doc, String rootPath, Map<String, String> pictures) {
   // All slides have the same size, so it follows the paper of the first page.
   final paper = layoutPage(doc.pages.first, doc.pageSize, doc.orientation);
@@ -255,20 +190,6 @@ void _addPowerPoint(ZipEncoder files, ScanDocument doc, String rootPath, Map<Str
     ]);
     _addJpeg(files, 'ppt/media/page$n.jpg', page, rootPath, pictures[page.id]);
   }
-}
-
-double _pointsPerPixel(ScanPage page, ScanDocument doc) {
-  final sideways = page.rotation == 90 || page.rotation == 270;
-  return layoutPage(page, doc.pageSize, doc.orientation).width / (sideways ? page.height : page.width);
-}
-
-/// The letter size most of the text has, in points.
-int _usualSize(List<({String text, double size})> paragraphs) {
-  if (paragraphs.isEmpty) return 11;
-  final sorted = [...paragraphs]..sort((a, b) => a.size.compareTo(b.size));
-  var left = sorted.fold(0, (sum, p) => sum + p.text.length) / 2;
-  final middle = sorted.firstWhere((p) => (left -= p.text.length) <= 0, orElse: () => sorted.last);
-  return middle.size.round().clamp(9, 14);
 }
 
 /// The size of the upright page image inside a space, in points.

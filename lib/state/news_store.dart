@@ -89,7 +89,8 @@ class NewsStore extends ChangeNotifier {
   }
 
   /// Prices and notices depend on who is logged in and on their Premium.
-  String get _who => '${_membership.user?.id} ${_membership.isPremium} ${_membership.user?.expiresAt}';
+  String get _who => '${_membership.user?.id} ${_membership.isPremium} ${_membership.user?.freeName} '
+      '${_membership.user?.premiumUntil}';
 
   void _personChanged() {
     if (_who == _person) return;
@@ -121,6 +122,13 @@ class NewsStore extends ChangeNotifier {
 
   /// What Premium costs this person, by period.
   Map<String, PlanPrice> get prices => _news.prices;
+
+  /// The free Premium that someone gets who makes an account now. Null for
+  /// people who have one.
+  ({String name, DateTime? until})? get freeForNewcomers {
+    final free = _membership.user == null ? _news.freePremium : null;
+    return free?.until?.isBefore(DateTime.now()) ?? false ? null : free;
+  }
 
   /// Newest first. Only for people with an account.
   List<Memo> get memos => _membership.user == null ? const [] : _news.memos;

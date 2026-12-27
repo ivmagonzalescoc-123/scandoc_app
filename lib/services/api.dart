@@ -31,7 +31,17 @@ class ApiException implements Exception {
 typedef FullName = ({String first, String last});
 
 /// The parts of the news staff can delete, by their address on the server.
-enum NewsKind { discounts, memos, banners, releases }
+enum NewsKind {
+  discounts('discounts'),
+  memos('memos'),
+  banners('banners'),
+  releases('releases'),
+  freePremium('free-premium');
+
+  const NewsKind(this.path);
+
+  final String path;
+}
 
 typedef UserDetails = ({
   ManagedUser user,
@@ -39,6 +49,9 @@ typedef UserDetails = ({
   List<SubscriptionEvent> events,
   List<UserDevice> devices,
   List<Activity> activities,
+
+  /// What staff called the free Premium this person has now, if any.
+  String? freePremium,
 });
 
 class AuthResult {
@@ -46,6 +59,17 @@ class AuthResult {
   final String token;
   final ApiUser user;
 }
+
+/// Who gets free Premium, as the API wants it. [from] and [until] are for
+/// sign-up dates, [days] for active accounts.
+Map<String, Object> freePremiumGroup(Audience audience, {DateTime? from, DateTime? until, int? days}) => {
+      'audience': audience.key,
+      if (audience == Audience.registered) ...{
+        'registered_from': ?from?.toUtc().toIso8601String(),
+        'registered_until': ?until?.toUtc().toIso8601String(),
+      },
+      if (audience == Audience.active) 'active_days': ?days,
+    };
 
 /// Client for the ScanDoc Laravel API. Only used for accounts and membership;
 /// everything else in the app works offline.
@@ -275,6 +299,7 @@ class Api {
       user: _managed(data['user']),
       prices: PlanPrice.all(data['prices']),
       events: [for (final e in data['events'] as List) SubscriptionEvent.fromJson(e as Map<String, dynamic>)],
+      freePremium: data['free_premium'] as String?,
     );
   }
 
@@ -384,7 +409,7 @@ class Api {
 
   Future<PagedList<T>> _news<T>(String token, NewsKind kind, int page, T Function(Map<String, dynamic>) item) async =>
       PagedList.fromJson(
-        await _request('GET', '/admin/${kind.name}?page=$page', token: token) as Map<String, dynamic>,
+        await _request('GET', '/admin/${kind.path}?page=$page', token: token) as Map<String, dynamic>,
         item,
       );
 
@@ -429,7 +454,7 @@ class Api {
           token: token, body: {'version': version, 'link': link, 'notes': notes.isEmpty ? null : notes});
 
   Future<void> deleteNews(String token, NewsKind kind, int id) =>
-      _request('DELETE', '/admin/${kind.name}/$id', token: token);
+      _request('DELETE', '/admin/${kind.path}/$id', token: token);
 
   // Admins only.
 
@@ -450,6 +475,37 @@ class Api {
         'password': password,
         'role': role,
       }));
+
+  Future<PagedList<FreePremium>> freePremiums(String token, {int page = 1}) =>
+      _news(token, NewsKind.freePremium, page, FreePremium.fromJson);
+
+  /// How many accounts [group] has, which comes from [freePremiumGroup].
+  Future<int> countFreePremium(String token, Map<String, Object> group) async {
+    final query = Uri(queryParameters: {for (final MapEntry(:key, :value) in group.entries) key: '$value'}).query;
+    final answer = await _request('GET', '/admin/free-premium/count?$query', token: token);
+    return (answer as Map<String, dynamic>)['people'] as int;
+  }
+
+  /// Turns Premium on for a group. Without [endsAt] it goes on until it is
+  /// turned off.
+  Future<void> createFreePremium(
+    String token, {
+    required String name,
+    required Map<String, Object> group,
+    DateTime? startsAt,
+    DateTime? endsAt,
+  }) =>
+      _request('POST', '/admin/free-premium', token: token, body: {
+        'name': name,
+        ...group,
+        'starts_at': ?startsAt?.toUtc().toIso8601String(),
+        'ends_at': ?endsAt?.toUtc().toIso8601String(),
+      });
+
+  Future<FreePremium> setFreePremiumDisabled(String token, int id, bool disabled) async => FreePremium.fromJson(
+        await _request('PATCH', '/admin/free-premium/$id', token: token, body: {'disabled': disabled})
+            as Map<String, dynamic>,
+      );
 
   Future<Revenue> revenue(String token) async =>
       Revenue.fromJson(await _request('GET', '/admin/revenue', token: token) as Map<String, dynamic>);

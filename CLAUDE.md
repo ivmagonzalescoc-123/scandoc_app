@@ -1,6 +1,6 @@
 # ScanDoc: status and plan
 
-Notes for the next session, and for Ivan. Last updated: December 26, 2026. Keep the status and the plan current when
+Notes for the next session, and for Ivan. Last updated: December 27, 2026. Keep the status and the plan current when
 something is finished. How things work is in [README.md](README.md) and in `../scandoc-api/README.md`; it isn't repeated here.
 
 ## Where things are
@@ -9,8 +9,8 @@ something is finished. How things work is in [README.md](README.md) and in `../s
 - The API is live at `https://scandoc-api-x4a4.onrender.com` (Render, database on TiDB Cloud). Every push to its `main`
   goes live and runs the migrations.
 - ScanDoc is a **beta, shared as an Android APK only**. It is not in any app store.
-- Newest APK: `build/app/outputs/flutter-apk/ScanDoc-beta.apk`, version 0.6.0+13, built on December 26, 2026, with test ads,
-  signed with the debug key of Ivan's PC. The API it needs is live; versions 0.5 and 0.6 needed no change there.
+- Newest APK: `build/app/outputs/flutter-apk/ScanDoc-beta.apk`, version 0.7.0+14, built on December 27, 2026, with test ads,
+  signed with the debug key of Ivan's PC. **It needs the new API (free Premium), which wasn't live yet on that day: push `../scandoc-api` first.**
 
 ## Decided
 
@@ -56,7 +56,16 @@ something is finished. How things work is in [README.md](README.md) and in `../s
 - A forgotten password is reset with a code by email too (Ivan's wish, December 25, 2026). This also works for staff, so the
   email of every admin must be a real mailbox that only they can open.
 - Word and PowerPoint export is Premium and made on the phone (December 25, 2026). No online converter, because files stay
-  on the phone. Excel is left out until the app can recognize tables.
+  on the phone. Excel is left out for now; since 0.7 the app does recognize tables.
+- **A Word file must look like the scan** (Ivan's main concern, December 27, 2026): the same text, format, layout, pictures, colors, background
+  and watermark. It is measured on the phone, without AI ("From a scan to Word" in the README). AI would only be better for handwriting, very
+  bad scans and unusual pages. It costs money for each page and sends the page to another company, so it could be an extra later.
+- **Word and PowerPoint are at the bottom of a document, beside Save PDF and Share**, with their own icons, not behind the three dots. The
+  buttons on the home page say "Import photos" and "Import PDF". "Move to folder" can also copy (Ivan's wish, December 27, 2026).
+- **Admins can turn on free Premium**, for some time or until it is turned off, for everyone or a group (Ivan's wish, December 27, 2026).
+  Only admins, because it is about money; Ivan hasn't said yet if moderators may too. It needs an account.
+- **Every banner is 1200 by 500 dots**, cut to size when it is added, and several change by themselves in a loop (Ivan's wish, December 27,
+  2026).
 - A mobile number is optional, because people log in with their email, and belongs to one account (Ivan's wish, December 25,
   2026). It has the flag and calling code in front, from where the phone is, else +63, and can be changed under Profile.
   Accounts from before this rule may share a number and keep it. Every box takes only what belongs in it.
@@ -115,7 +124,16 @@ with two fingers (done in 0.5.2). The rest hasn't been reported as tried yet:
       closes while scanning, note the page and the phone
 - [ ] Save a PDF to Downloads and to Google Drive, and cancel once. This is new code (`saveFile` in `MainActivity.kt`)
 - [ ] Settings > Login activity: log in on a second phone, then look at the first one. It asks "Was this you?"
-- [ ] Save a scan as Word and as PowerPoint, and open both on the phone and in Google Docs
+- [ ] Save a scan as Word and as PowerPoint, with the buttons at the bottom, and open both on the phone and in Google Docs
+- [ ] **Word files of real papers, the most important thing in 0.7.** It was only tried with drawn pages that were made to look scanned, never
+      with a real photo or on a phone. Try a letter with a logo, a form with lines and a table, a certificate with a border and a seal, a page with
+      two columns, a page with a watermark, and one with handwriting. Put the Word file beside the paper. If something is wrong, keep that scan
+      and say what differs. Also note how long a page takes, and try a document of 20 pages or more
+- [ ] Admin > Free Premium: turn it on for everyone for a week. A free account has Premium the next time it opens the app, and its own Premium is
+      unchanged after turning it off. Try a group too, and look at it without an account
+- [ ] Admin > Announce > Banners: add a tall picture and choose the part that is shown. With two or more they change by themselves, and you can
+      swipe. The list below stays in its place
+- [ ] Copy a document to a folder, also a locked one: changing or deleting the copy leaves the first one as it was
 - [ ] The bell: redeem a voucher and give Premium to another account. Both see it under Notifications with a red dot the next time
       they open the app, and the dot goes away after looking. A memo shows "From Admin" or "From Moderator" above it
 - [ ] Admin > Announce: a discount for some days, a memo, a banner (close it with X, and it's back after
@@ -200,7 +218,7 @@ flutter build apk --release --obfuscate --split-debug-info=build/symbols --targe
 ```
 
 Then copy `app-release.apk` to `ScanDoc-beta.apk` in the same folder. If the API changed too, put the API live first. Only the version
-before it is kept beside it, now `ScanDoc-beta-0.5.4.apk`: Ivan had the older ones deleted on December 26, 2026.
+before it is kept beside it, now `ScanDoc-beta-0.6.0.apk`: Ivan had the older ones deleted on December 26, 2026.
 
 The APK only gets the libraries for the devices in `--target-platform`, and they are packed (both in `android/app/build.gradle.kts`).
 Without that, version 0.5 is 150 MB instead of 56. A build needs about 3 GB of free space on C:.

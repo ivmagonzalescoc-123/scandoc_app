@@ -7,8 +7,10 @@ import 'package:archive/archive.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:image/image.dart' as img;
 import 'package:scandoc/models.dart';
+import 'package:scandoc/services/font_widths.dart';
 import 'package:scandoc/services/office_builder.dart';
 import 'package:scandoc/services/page_text.dart';
+import 'package:scandoc/services/scan_layout.dart';
 
 PageTextLine _line(String text, num x, num y, num width, [num height = 40]) =>
     PageTextLine(text, Point(x, y), Point(x + width, y), Point(x, y + height));
@@ -36,6 +38,44 @@ const _paragraphs = [
   '1. Bring an ID that is still valid this year',
   '2. Bring a pen',
 ];
+
+/// Every tag that is opened must be closed, or Word says the file is damaged.
+void _expectWhole(String name, String xml) {
+  final open = <String>[];
+  for (final tag in RegExp(r'<(/?)([\w:]+)[^>]*?(/?)>').allMatches(xml)) {
+    if (tag[1] == '/') {
+      expect(open.isEmpty ? null : open.removeLast(), tag[2], reason: name);
+    } else if (tag[3] != '/') {
+      open.add(tag[2]!);
+    }
+  }
+  expect(open, isEmpty, reason: name);
+}
+
+ScanParagraph _paragraph(String text, double at, {TextSide side = TextSide.left, List<TabStop> tabs = const [], int? color}) =>
+    ScanParagraph(
+      runs: [TextRun(text, size: 11, color: color)],
+      side: side,
+      left: 0,
+      first: 0,
+      right: 0,
+      tabs: tabs,
+      size: 11,
+      baselines: [at],
+    );
+
+ScanLayout _layout(List<ScanPart> parts, {List<ScanPicture> pictures = const [], int? tint}) => ScanLayout(
+      width: 595.28,
+      height: 841.89,
+      font: DocumentFont.times,
+      left: 72,
+      right: 523,
+      top: 60,
+      shift: 0,
+      parts: parts,
+      pictures: pictures,
+      tint: tint,
+    );
 
 void main() {
   late Directory root;
@@ -88,6 +128,9 @@ void main() {
         expect(parts, contains(Uri.parse(folder).resolve(target[1]!).path), reason: name);
       }
     }
+    for (final MapEntry(key: name, value: xml) in parts.entries.where((e) => e.value != 'jpg')) {
+      _expectWhole(name, xml);
+    }
     final out = Platform.environment['SCANDOC_OFFICE_OUT'];
     if (out != null) File('$out.$extension').writeAsBytesSync(bytes);
     return parts;
@@ -105,12 +148,84 @@ void main() {
     final text = [for (final m in RegExp(r'<w:t [^>]*>([^<]*)</w:t>').allMatches(xml)) m[1]!];
     expect(text.take(5), [for (final p in _paragraphs) const HtmlEscape(HtmlEscapeMode.element).convert(p)]);
     expect(text, hasLength(10));
-    expect('<w:pageBreakBefore/>'.allMatches(xml), hasLength(2));
-    // The title is larger than the usual text.
-    expect('<w:sz '.allMatches(xml), hasLength(2));
-    expect(parts.keys.where((n) => n.endsWith('.jpg')), ['word/media/page2.jpg']);
+    // A section for every page.
+    expect('<w:type w:val="nextPage"/>'.allMatches(xml), hasLength(3));
+    expect(parts.keys.where((n) => n.endsWith('.jpg')), ['word/media/page1.jpg']);
     // A4 is 595 by 842 points, in twentieths.
     expect(xml, contains('w:w="11906" w:h="16838"'));
+  });
+
+  test('Word gets the layout of a page: tabs, a table, columns and pictures', () async {
+    final jpeg = img.encodeJpg(img.Image(width: 20, height: 20));
+    ScanPicture picture(double top, {bool faint = false}) =>
+        (box: (left: 100, top: top, right: 200, bottom: top + 50), jpeg: jpeg, faint: faint);
+    ScanCell cell(int row, int column, String text, {int columns = 1, int? shade}) => ScanCell(
+          row, column, 1, columns, (left: 72, top: 100, right: 200, bottom: 120))
+      ..parts = [_paragraph(text, 115)]
+      ..shade = shade
+      ..up = 0.5
+      ..down = 0.5;
+    final first = _layout([
+      _paragraph('Name:\t', 80, tabs: [(at: 200, side: TextSide.left, line: true)]),
+      ScanTable([72, 200, 523], [100, 120, 140], [
+        cell(0, 0, 'Subject', shade: 0xD9E2F3),
+        cell(0, 1, 'Room'),
+        cell(1, 0, 'Total', columns: 2),
+      ], 5),
+      ScanColumns([
+        (left: 72, right: 280, parts: [_paragraph('Left', 170)]),
+        (left: 310, right: 523, parts: [_paragraph('Right <&>', 170, color: 0xC00000)]),
+      ], top: 160, bottom: 180, line: true),
+      _paragraph('Below', 200, side: TextSide.center),
+    ], pictures: [picture(300, faint: true), picture(20)]);
+    final parts = open(
+      await written(
+        (doc, rootPath, path) => writeWord(doc, rootPath, path, layouts: {'1': first, '3': _layout([_paragraph('Last', 80)])}),
+        doc(),
+      ),
+      'layout.docx',
+    );
+    final xml = parts['word/document.xml']!;
+    expect(xml, contains('<w:tab w:val="left" w:leader="underscore" w:pos="4000"/>'));
+    expect(xml, contains('<w:gridSpan w:val="2"/>'));
+    expect(xml, contains('w:fill="D9E2F3"'));
+    expect(xml, contains('<w:cols w:num="2" w:equalWidth="0" w:sep="1"><w:col w:w="4160" w:space="600"/><w:col w:w="4260"/></w:cols>'));
+    expect('<w:br w:type="column"/>'.allMatches(xml), hasLength(1));
+    expect(xml, contains('Right &lt;&amp;&gt;'));
+    expect(xml, contains('<w:color w:val="C00000"/>'));
+    expect(xml, contains('<w:jc w:val="center"/>'));
+    // The columns and what is below them stay on the page.
+    expect('<w:type w:val="continuous"/>'.allMatches(xml), hasLength(2));
+    expect('<w:type w:val="nextPage"/>'.allMatches(xml), hasLength(3));
+    expect(parts['word/styles.xml'], contains('Times New Roman'));
+
+    // The watermark is in the header, behind the text. The next page has none.
+    expect('<w:drawing>'.allMatches(parts['word/header1.xml']!), hasLength(1));
+    expect(parts['word/header2.xml'], isNot(contains('<w:drawing>')));
+    // A picture on the first page, and the page without text.
+    expect('<w:drawing>'.allMatches(xml), hasLength(2));
+    expect(parts.keys.where((n) => n.endsWith('.jpg')), hasLength(3));
+  });
+
+  test('Word gets the color of the paper, if all pages have the same', () async {
+    Future<Map<String, String>> pages(int last) async => open(
+          await written(
+            (doc, rootPath, path) => writeWord(doc, rootPath, path, layouts: {
+              for (final (i, page) in doc.pages.indexed)
+                page.id: _layout([_paragraph('Page', 80)], tint: i == 2 ? last : 0xFFF2C8),
+            }),
+            doc(),
+          ),
+          'tint.docx',
+        );
+    final same = await pages(0xFFF0CC);
+    expect(same['word/document.xml'], contains('<w:background w:color="FFF2C8"/>'));
+    expect(same['word/settings.xml'], contains('<w:displayBackgroundShape/>'));
+    expect(same.keys.where((n) => n.endsWith('.jpg')), isEmpty);
+    // Else each page gets a picture of its own color.
+    final other = await pages(0xC8E0FF);
+    expect(other['word/document.xml'], isNot(contains('<w:background')));
+    expect(other.keys.where((n) => n.endsWith('.jpg')), hasLength(3));
   });
 
   test('PowerPoint gets a slide per page, shaped like the first one', () async {

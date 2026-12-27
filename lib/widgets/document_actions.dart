@@ -18,6 +18,7 @@ import 'common.dart';
 import 'document_lock_dialogs.dart';
 import 'folders.dart';
 import 'glass.dart';
+import 'office_icon.dart';
 import 'paper_preview.dart';
 
 // What can be done with a whole document, from its own screen or the list.
@@ -125,6 +126,11 @@ OnPages reading(void Function(String label) say, {required String then}) => (don
       say(done < total && total > 1 ? 'Reading the text of page ${done + 1} of $total…' : then);
     };
 
+/// The same while the pages are made again in Word.
+OnPages rebuilding(void Function(String label) say, {required String then}) => (done, total) {
+      say(done < total && total > 1 ? 'Rebuilding page ${done + 1} of $total…' : then);
+    };
+
 Future<void> _deliver(
   BuildContext context,
   ScanDocument doc,
@@ -139,39 +145,49 @@ Future<void> _deliver(
   }
 }
 
-/// Word and PowerPoint files, for Premium.
-Future<void> exportToOffice(BuildContext context, ScanDocument doc) =>
-    requirePremium(context, 'Exporting to Word and PowerPoint', () => _chooseOffice(context, doc));
+/// What a Word or PowerPoint file is like.
+String officeNote(ExportFormat format) => format == ExportFormat.word
+    ? 'Text you can edit, laid out like the scan'
+    : 'Every page as a picture on its own slide';
 
-Future<void> _chooseOffice(BuildContext context, ScanDocument doc) async {
+/// A Word or PowerPoint file, for Premium.
+Future<void> exportToOffice(BuildContext context, ScanDocument doc, ExportFormat format) =>
+    requirePremium(context, 'Exporting to Word and PowerPoint', () => _exportOffice(context, doc, format));
+
+Future<void> _exportOffice(BuildContext context, ScanDocument doc, ExportFormat format) async {
   if (!await confirmUnprotected(context, [doc]) || !context.mounted) return;
-  final choice = await showGlassSheet<(ExportFormat, bool)>(
+  final share = await showGlassSheet<bool>(
     context,
-    title: 'Word or PowerPoint',
+    title: format.label,
     builder: (sheet) => [
-      for (final (format, share, icon, title, subtitle) in const [
-        (ExportFormat.word, false, Icons.article_outlined, 'Save as Word', 'Text you can edit, without the layout, signatures or watermark'),
-        (ExportFormat.word, true, Icons.ios_share, 'Share as Word', 'Send it, or open it in Google Docs'),
-        (ExportFormat.powerPoint, false, Icons.slideshow, 'Save as PowerPoint', 'Every page as a picture on its own slide'),
-        (ExportFormat.powerPoint, true, Icons.ios_share, 'Share as PowerPoint', 'Send it, or open it in Google Slides'),
-      ])
-        ListTile(
-          leading: Icon(icon),
-          title: Text(title),
-          subtitle: Text(subtitle),
-          onTap: () => Navigator.pop(sheet, (format, share)),
-        ),
+      ListTile(
+        leading: const Icon(Icons.download),
+        title: Text('Save as ${format.label}'),
+        subtitle: Text(officeNote(format)),
+        onTap: () => Navigator.pop(sheet, false),
+      ),
+      ListTile(
+        leading: const Icon(Icons.share),
+        title: Text('Share as ${format.label}'),
+        subtitle: Text('Send it, or open it in Google ${format == ExportFormat.word ? 'Docs' : 'Slides'}'),
+        onTap: () => Navigator.pop(sheet, true),
+      ),
     ],
   );
-  if (choice == null || !context.mounted) return;
-  final (format, share) = choice;
+  if (share == null || !context.mounted) return;
   final storage = context.read<DocumentsStore>().storage;
   try {
     final label = 'Building the ${format.label} file…';
     final file = await withSteps(
       context,
       label,
-      (say) => createOffice(doc, storage, format, onPages: reading(say, then: label)),
+      (say) => createOffice(
+        doc,
+        storage,
+        format,
+        onPages: reading(say, then: label),
+        onLayouts: rebuilding(say, then: label),
+      ),
     );
     if (!context.mounted) return;
     if (file == null) {
@@ -465,6 +481,14 @@ Future<void> showDocumentMenu(BuildContext context, ScanDocument doc) async {
           title: const Text('Share PDF'),
           onTap: () => Navigator.pop(sheet, (BuildContext c, ScanDocument d) => exportPdf(c, d, share: true)),
         ),
+        for (final format in const [ExportFormat.word, ExportFormat.powerPoint])
+          ListTile(
+            leading: OfficeIcon(format),
+            title: Text(format.label),
+            subtitle: Text(officeNote(format)),
+            trailing: context.read<MembershipStore>().hasFullAccess ? null : const PremiumLock(),
+            onTap: () => Navigator.pop(sheet, (BuildContext c, ScanDocument d) => exportToOffice(c, d, format)),
+          ),
         ListTile(
           leading: const Icon(Icons.print_outlined),
           title: const Text('Print'),
@@ -476,13 +500,6 @@ Future<void> showDocumentMenu(BuildContext context, ScanDocument doc) async {
             title: const Text('PDF with a password'),
             onTap: () => Navigator.pop(sheet, exportLockedPdf),
           ),
-        ListTile(
-          leading: const Icon(Icons.article_outlined),
-          title: const Text('Word or PowerPoint'),
-          subtitle: const Text('Also for Google Docs and Slides'),
-          trailing: context.read<MembershipStore>().hasFullAccess ? null : const PremiumLock(),
-          onTap: () => Navigator.pop(sheet, exportToOffice),
-        ),
         ListTile(
           leading: const Icon(Icons.draw_outlined),
           title: const Text('Sign'),
@@ -545,7 +562,7 @@ Future<void> showDocumentMenu(BuildContext context, ScanDocument doc) async {
       ),
       ListTile(
         leading: const Icon(Icons.drive_file_move_outlined),
-        title: const Text('Move to a folder'),
+        title: const Text('Move or copy to a folder'),
         subtitle: doc.folder == null ? null : Text('Now in “${doc.folder}”'),
         onTap: () => Navigator.pop(sheet, move),
       ),

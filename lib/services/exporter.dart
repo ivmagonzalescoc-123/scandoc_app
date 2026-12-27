@@ -11,9 +11,13 @@ import 'package:printing/printing.dart';
 import 'package:share_plus/share_plus.dart';
 
 import '../models.dart';
+import 'image_ops.dart' show Pixels;
+import 'layout.dart';
 import 'office_builder.dart';
 import 'page_text.dart';
 import 'pdf_builder.dart';
+import 'scan_layout.dart';
+import 'scan_reader.dart';
 import 'stamp_painter.dart';
 import 'stamps.dart';
 import 'storage.dart';
@@ -104,16 +108,53 @@ Future<Map<StampFont, ByteData>> stampFonts(Iterable<Stamps> all) async => {
         font: await rootBundle.load(font.asset),
     };
 
-/// Null when there is no text to put in a Word file.
+/// How the pages of [doc] that have text look, by their ID, to make them again
+/// in Word. A page that can't be measured is left out.
+Future<Map<String, ScanLayout>> _readLayouts(ScanDocument doc, Storage storage, OnPages? onPages) async {
+  final paper = switch (doc.pageSize) {
+    // These have no paper of their own, or too little room to type.
+    PageSizeKey.auto || PageSizeKey.a6 || PageSizeKey.idCard || PageSizeKey.photo4x6 => null,
+    final size => paperSizes[size],
+  };
+  final result = <String, ScanLayout>{};
+  for (final (i, page) in doc.pages.indexed) {
+    onPages?.call(i, doc.pages.length);
+    final lines = readPageText(storage.root.path, page) ?? const <PageTextLine>[];
+    if (lines.isEmpty) continue;
+    try {
+      final pixels = await openPixels(await storage.resolve(page.file).readAsBytes(), longest: 2200);
+      final layout = await _readLayout(pixels, lines, page.width, page.height, paper);
+      if (layout != null) result[page.id] = layout;
+    } catch (_) {
+      // Its text goes in without the layout.
+    }
+  }
+  onPages?.call(doc.pages.length, doc.pages.length);
+  return result;
+}
+
+// On its own, so that nothing else is copied to the isolate.
+Future<ScanLayout?> _readLayout(
+  Pixels pixels,
+  List<PageTextLine> lines,
+  int width,
+  int height,
+  (double, double)? paper,
+) =>
+    Isolate.run(() => readScan(pixels, lines, width: width, height: height, paper: paper));
+
+/// Null when there is no text to put in a Word file. [onLayouts] is told which
+/// page of a Word file is being made.
 Future<File?> createOffice(
   ScanDocument doc,
   Storage storage,
   ExportFormat format, {
   bool another = false,
   OnPages? onPages,
+  OnPages? onLayouts,
 }) async {
   final word = format == ExportFormat.word;
-  if (word && (await documentText(doc, storage, onPages: onPages)).isEmpty) return null;
+  if (word && (await documentText(doc, storage, onPages: onPages, words: true)).isEmpty) return null;
   final file = await _exportFile(format.fileName(doc), another: another);
   // Only pages that go in as pictures can show the watermark and page number.
   final pictures = {
@@ -126,7 +167,12 @@ Future<File?> createOffice(
     for (final page in doc.pages) {
       if (pictures[page.id] case final path?) await File(path).writeAsBytes(await picture(doc, page, storage));
     }
-    await (word ? writeWord : writePowerPoint)(doc, storage.root.path, file.path, pictures: pictures);
+    if (word) {
+      final layouts = await _readLayouts(doc, storage, onLayouts);
+      await writeWord(doc, storage.root.path, file.path, pictures: pictures, layouts: layouts);
+    } else {
+      await writePowerPoint(doc, storage.root.path, file.path, pictures: pictures);
+    }
   } finally {
     for (final path in pictures.values) {
       await _discard(File(path));
@@ -258,8 +304,8 @@ Future<Uint8List> picture(ScanDocument doc, ScanPage page, Storage storage) asyn
 }
 
 /// All text recognized in the document, page by page.
-Future<String> documentText(ScanDocument doc, Storage storage, {OnPages? onPages}) async {
-  await recognizeText(doc, storage.root.path, onPages: onPages);
+Future<String> documentText(ScanDocument doc, Storage storage, {OnPages? onPages, bool words = false}) async {
+  await recognizeText(doc, storage.root.path, onPages: onPages, words: words);
   return [
     for (final page in doc.pages) (readPageText(storage.root.path, page) ?? const []).map((l) => l.text).join('\n'),
   ].where((t) => t.isNotEmpty).join('\n\n');

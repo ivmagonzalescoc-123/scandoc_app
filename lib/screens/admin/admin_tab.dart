@@ -6,6 +6,7 @@ import '../../state/membership_store.dart';
 import '../../widgets/common.dart';
 import 'activity_screen.dart';
 import 'admin_common.dart';
+import 'free_premium_screen.dart';
 import 'news_screens.dart';
 import 'revenue_screen.dart';
 import 'users_screen.dart';
@@ -73,6 +74,13 @@ class AdminTab extends StatelessWidget {
                   ),
                   link(Icons.receipt_long, 'Subscriptions', 'Who got Premium, and how', const SubscriptionsScreen()),
                   link(Icons.confirmation_number_outlined, 'Vouchers', 'Give away Premium', const VouchersScreen()),
+                  if (user.isAdmin)
+                    link(
+                      Icons.card_giftcard,
+                      'Free Premium',
+                      'Turn it on or off for everyone or a group',
+                      const FreePremiumScreen(),
+                    ),
                   if (user.isAdmin) link(Icons.payments_outlined, 'Revenue', 'Admins only', const RevenueScreen()),
                 ],
               ),

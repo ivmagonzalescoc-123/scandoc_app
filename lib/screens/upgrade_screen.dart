@@ -7,6 +7,7 @@ import '../state/news_store.dart';
 import '../theme.dart';
 import '../widgets/common.dart';
 import '../widgets/glass.dart';
+import '../widgets/news.dart';
 import '../widgets/voucher.dart';
 import 'auth_screen.dart';
 
@@ -108,6 +109,7 @@ class _UpgradeScreenState extends State<UpgradeScreen> {
             ),
           ),
           const SizedBox(height: 16),
+          const FreePremiumOffer(),
           if (membership.isPremium)
             Card(
               child: Padding(
@@ -120,8 +122,10 @@ class _UpgradeScreenState extends State<UpgradeScreen> {
                     Text(
                       user!.isPermanent
                           ? 'You’re on permanent Premium.'
-                          : 'You’re on Premium (${periodLabel(user.period)}) until '
-                              '${MaterialLocalizations.of(context).formatShortDate(user.expiresAt!)}.',
+                          : user.isFree
+                              ? '${user.freeName ?? 'ScanDoc'}: Premium is free for you ${untilDay(context, user.premiumUntil)}.'
+                              : 'You’re on Premium (${periodLabel(user.period)}) until '
+                                  '${MaterialLocalizations.of(context).formatShortDate(user.expiresAt!)}.',
                     ),
                   ],
                 ),
@@ -186,7 +190,7 @@ class _UpgradeScreenState extends State<UpgradeScreen> {
               !chosen.isDiscounted
                   ? '${pesos(chosen.price)} for one ${_choice == 'monthly' ? 'month' : 'year'} of Premium.'
                   : '${chosen.offer}: ${pesos(chosen.price)} instead of ${pesos(chosen.full)}'
-                      '${chosen.endsAt == null ? '.' : ', until ${MaterialLocalizations.of(context).formatMediumDate(chosen.endsAt!.subtract(const Duration(seconds: 1)))}.'}',
+                      '${chosen.endsAt == null ? '.' : ', until ${MaterialLocalizations.of(context).formatShortDate(chosen.endsAt!.subtract(const Duration(seconds: 1)))}.'}',
               textAlign: TextAlign.center,
               style: TextStyle(fontWeight: FontWeight.w600, color: premiumText(context)),
             ),

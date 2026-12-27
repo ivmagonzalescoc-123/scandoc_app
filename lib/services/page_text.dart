@@ -10,19 +10,24 @@ import '../models.dart';
 /// in pixels. Corners are named from the reader's point of view, so a sideways
 /// line keeps its direction.
 class PageTextLine {
-  const PageTextLine(this.text, this.topLeft, this.topRight, this.bottomLeft);
+  const PageTextLine(this.text, this.topLeft, this.topRight, this.bottomLeft, [this.words]);
 
   final String text;
   final Point<num> topLeft, topRight, bottomLeft;
 
+  /// Every word on its own. Null for a word itself, and for lines that were read
+  /// by ScanDoc 0.6 or older.
+  final List<PageTextLine>? words;
+
   List<dynamic> toJson() =>
-      [text, topLeft.x, topLeft.y, topRight.x, topRight.y, bottomLeft.x, bottomLeft.y];
+      [text, topLeft.x, topLeft.y, topRight.x, topRight.y, bottomLeft.x, bottomLeft.y, ?words];
 
   factory PageTextLine.fromJson(List<dynamic> j) => PageTextLine(
         j[0] as String,
         Point(j[1] as num, j[2] as num),
         Point(j[3] as num, j[4] as num),
         Point(j[5] as num, j[6] as num),
+        j.length < 8 ? null : [for (final word in j[7] as List) PageTextLine.fromJson(word as List)],
       );
 }
 
@@ -45,9 +50,15 @@ typedef OnPages = void Function(int done, int total);
 /// Recognizes the text of pages that have not been read yet (Latin script, on
 /// the device, works offline). Failures are skipped: the PDF is still exported,
 /// that page just isn't searchable. A book takes minutes the first time, so
-/// [onPages] can show how far it is.
-Future<void> recognizeText(ScanDocument doc, String rootPath, {OnPages? onPages}) async {
-  final pending = [for (final p in doc.pages) if (readPageText(rootPath, p) == null) p];
+/// [onPages] can show how far it is. With [words], pages of which only the lines
+/// are known are read again.
+Future<void> recognizeText(ScanDocument doc, String rootPath, {OnPages? onPages, bool words = false}) async {
+  bool known(ScanPage page) {
+    final lines = readPageText(rootPath, page);
+    return lines != null && !(words && lines.any((line) => line.words == null));
+  }
+
+  final pending = [for (final p in doc.pages) if (!known(p)) p];
   if (pending.isEmpty) return;
 
   final recognizer = TextRecognizer();
@@ -60,7 +71,11 @@ Future<void> recognizeText(ScanDocument doc, String rootPath, {OnPages? onPages}
           for (final block in result.blocks)
             for (final line in block.lines)
               if (line.cornerPoints.length == 4)
-                PageTextLine(line.text, line.cornerPoints[0], line.cornerPoints[1], line.cornerPoints[3]),
+                PageTextLine(line.text, line.cornerPoints[0], line.cornerPoints[1], line.cornerPoints[3], [
+                  for (final word in line.elements)
+                    if (word.cornerPoints.length == 4)
+                      PageTextLine(word.text, word.cornerPoints[0], word.cornerPoints[1], word.cornerPoints[3]),
+                ]),
         ];
         await File('$rootPath/${textFileFor(page.file)}').writeAsString(jsonEncode(lines), flush: true);
       } catch (_) {}

@@ -636,6 +636,32 @@ class DocumentsStore extends ChangeNotifier {
   Future<void> moveToFolder(Set<String> docIds, String? folder) =>
       setFolders({for (final id in docIds) id: folder});
 
+  /// Copies documents into one folder, or into none, and returns the copies. A
+  /// locked one stays locked, with the same password, and need not be open. The
+  /// page files are shared until one of the two is changed.
+  Future<List<ScanDocument>> copyToFolder(Iterable<String> docIds, String? folder) async {
+    final taken = {for (final d in documents) if (d.folder == folder) d.name};
+    final now = DateTime.now();
+    final copies = <ScanDocument>[];
+    for (final id in docIds) {
+      final doc = byId(id);
+      if (doc == null) continue;
+      var name = doc.name;
+      for (var n = 1; !taken.add(name); n++) {
+        name = '${doc.name} (copy${n == 1 ? '' : ' $n'})';
+      }
+      copies.add((doc.lock == null ? doc : doc.closed()).copyWith(
+        id: newId(),
+        name: name,
+        folder: () => folder,
+        createdAt: now,
+        updatedAt: now,
+      ));
+    }
+    await _commit([...copies, ..._docs]);
+    return copies;
+  }
+
   /// Renames a folder, or removes it with null. Its documents stay, also those
   /// in the trash.
   Future<void> renameFolder(String folder, String? name) =>

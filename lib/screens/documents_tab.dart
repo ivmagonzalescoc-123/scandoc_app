@@ -375,22 +375,21 @@ class _DocumentsTabState extends State<DocumentsTab> {
                 ),
                 const SizedBox(height: 12),
                 Row(
+                  spacing: 12,
                   children: [
-                    Expanded(
-                      child: OutlinedButton.icon(
-                        onPressed: _busy ? null : _importPhotos,
-                        icon: const Icon(Icons.photo_library_outlined),
-                        label: const Text('Photos'),
+                    for (final (icon, label, import) in [
+                      (Icons.photo_library_outlined, 'Import photos', _importPhotos),
+                      (Icons.picture_as_pdf_outlined, 'Import PDF', _importPdf),
+                    ])
+                      Expanded(
+                        child: OutlinedButton.icon(
+                          onPressed: _busy ? null : import,
+                          // Little room beside it, so it stays on one line on a small phone.
+                          style: const ButtonStyle(padding: WidgetStatePropertyAll(EdgeInsets.symmetric(horizontal: 6))),
+                          icon: Icon(icon),
+                          label: Text(label),
+                        ),
                       ),
-                    ),
-                    const SizedBox(width: 16),
-                    Expanded(
-                      child: OutlinedButton.icon(
-                        onPressed: _busy ? null : _importPdf,
-                        icon: const Icon(Icons.picture_as_pdf_outlined),
-                        label: const Text('PDF'),
-                      ),
-                    ),
                   ],
                 ),
                 const SizedBox(height: 16),

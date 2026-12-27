@@ -17,6 +17,7 @@ import 'document_lock_dialogs.dart';
 import 'folders.dart';
 import 'glass.dart';
 import 'nav_bar.dart';
+import 'office_icon.dart';
 import 'page_actions.dart';
 import 'rename_dialog.dart';
 import 'tool_button.dart';
@@ -194,7 +195,7 @@ class SelectionTools extends StatelessWidget {
                         ),
                         ToolButton(
                           Icons.drive_file_move_outlined,
-                          'Move',
+                          'Folder',
                           docs.isEmpty ? null : () => _move(context, selection, docs),
                         ),
                         ToolButton(
@@ -226,12 +227,13 @@ enum _As {
   pdf(Icons.picture_as_pdf_outlined, 'PDF', ExportFormat.pdf),
   zip(Icons.folder_zip_outlined, 'ZIP file', ExportFormat.pdf),
   pictures(Icons.image_outlined, 'Pictures', null),
-  word(Icons.article_outlined, 'Word', ExportFormat.word),
-  powerPoint(Icons.slideshow, 'PowerPoint', ExportFormat.powerPoint);
+  word(null, 'Word', ExportFormat.word),
+  powerPoint(null, 'PowerPoint', ExportFormat.powerPoint);
 
   const _As(this.icon, this.label, this.format);
 
-  final IconData icon;
+  /// Null for Word and PowerPoint, which have their own.
+  final IconData? icon;
   final String label;
 
   /// Of the files. Null for pictures.
@@ -251,7 +253,7 @@ Future<_As?> _askAs(BuildContext context, List<ScanDocument> docs, {required boo
     _As.pdf: 'One file each$place',
     _As.zip: 'All PDFs in one file$place',
     _As.pictures: share ? 'Every page' : 'Every page, in your photo gallery',
-    _As.word: 'Text you can edit, one file each',
+    _As.word: 'Text you can edit, laid out like the scan',
     _As.powerPoint: 'Every page on its own slide, one file each',
   };
   final how = await showGlassSheet<_As>(
@@ -261,7 +263,7 @@ Future<_As?> _askAs(BuildContext context, List<ScanDocument> docs, {required boo
       for (final as in _As.values)
         if (share || canDownload || as == _As.pictures)
           ListTile(
-            leading: Icon(as.icon),
+            leading: as.icon == null ? OfficeIcon(as.format!) : Icon(as.icon),
             title: Text(as.label),
             subtitle: Text(notes[as]!),
             trailing: fullAccess || as.isFree ? null : const PremiumLock(),
@@ -292,7 +294,14 @@ Future<File?> _build(
   say(label);
   return format == ExportFormat.pdf
       ? buildPdf(store, membership, doc, say, another: another)
-      : createOffice(doc, store.storage, format, another: another, onPages: reading(say, then: label));
+      : createOffice(
+          doc,
+          store.storage,
+          format,
+          another: another,
+          onPages: reading(say, then: label),
+          onLayouts: rebuilding(say, then: label),
+        );
 }
 
 /// One ZIP file with a PDF of each document.

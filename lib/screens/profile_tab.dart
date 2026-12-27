@@ -12,6 +12,7 @@ import '../state/membership_store.dart';
 import '../theme.dart';
 import '../widgets/common.dart';
 import '../widgets/glass.dart';
+import '../widgets/news.dart';
 import '../widgets/phone_field.dart';
 import '../widgets/voucher.dart';
 import 'auth_screen.dart';
@@ -166,7 +167,8 @@ class _ProfileTabState extends State<ProfileTab> {
                 style: TextStyle(fontSize: 12, color: muted),
               ),
             ),
-        ] else
+        ] else ...[
+          const FreePremiumOffer(),
           Card(
             child: Padding(
               padding: const EdgeInsets.all(16),
@@ -193,6 +195,7 @@ class _ProfileTabState extends State<ProfileTab> {
               ),
             ),
           ),
+        ],
         if (premium || !membership.hasFullAccess) ...[
           const SizedBox(height: 24),
           const SectionTitle('Membership'),
@@ -207,15 +210,21 @@ class _ProfileTabState extends State<ProfileTab> {
                           children: [
                             Icon(Icons.workspace_premium, color: premiumText(context)),
                             const SizedBox(width: 8),
-                            Text(
-                              '${periodLabel(user!.period)} Premium',
-                              style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700),
+                            Expanded(
+                              child: Text(
+                                user!.isFree ? user.freeName ?? 'Free Premium' : '${periodLabel(user.period)} Premium',
+                                style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700),
+                              ),
                             ),
                           ],
                         ),
                         const SizedBox(height: 6),
                         Text(
-                          user.isPermanent ? 'Never expires' : 'Active until ${loc.formatShortDate(user.expiresAt!)}',
+                          user.isPermanent
+                              ? 'Never expires'
+                              : user.isFree
+                                  ? 'Premium is free for you ${untilDay(context, user.premiumUntil)}'
+                                  : 'Active until ${loc.formatShortDate(user.expiresAt!)}',
                           style: TextStyle(color: muted),
                         ),
                         const SizedBox(height: 16),
@@ -226,13 +235,15 @@ class _ProfileTabState extends State<ProfileTab> {
                           ),
                           const SizedBox(height: 8),
                         ],
-                        OutlinedButton(
-                          onPressed: _cancelling ? null : _cancel,
-                          style: OutlinedButton.styleFrom(foregroundColor: theme.colorScheme.error),
-                          child: _cancelling
-                              ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))
-                              : const Text('Cancel Premium'),
-                        ),
+                        // Free Premium isn't theirs to cancel.
+                        if (!user.isFree)
+                          OutlinedButton(
+                            onPressed: _cancelling ? null : _cancel,
+                            style: OutlinedButton.styleFrom(foregroundColor: theme.colorScheme.error),
+                            child: _cancelling
+                                ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))
+                                : const Text('Cancel Premium'),
+                          ),
                       ]
                     : [
                         Text('Free plan', style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700)),

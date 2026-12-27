@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../models.dart';
+import '../services/exporter.dart';
 import '../services/layout.dart';
 import '../state/documents_store.dart';
 import '../state/membership_store.dart';
@@ -12,6 +13,7 @@ import '../widgets/common.dart';
 import '../widgets/document_actions.dart';
 import '../widgets/document_lock_dialogs.dart';
 import '../widgets/glass.dart';
+import '../widgets/office_icon.dart';
 import '../widgets/page_actions.dart';
 import '../widgets/paper_preview.dart';
 import 'page_editor_screen.dart';
@@ -27,7 +29,7 @@ class DocumentScreen extends StatefulWidget {
 
 class _DocumentScreenState extends State<DocumentScreen> {
   static const _gap = 12.0;
-  static const _barHeight = 150.0;
+  static const _barHeight = 190.0;
 
   final _preview = PageController();
 
@@ -161,7 +163,6 @@ class _DocumentScreenState extends State<DocumentScreen> {
                     ? const PopupMenuItem(value: lockDocument, child: Text('Lock with a password'))
                     : const PopupMenuItem(value: removeDocumentLock, child: Text('Remove the password')),
                 if (doc.lock == null) const PopupMenuItem(value: exportLockedPdf, child: Text('PDF with a password')),
-                PopupMenuItem(value: exportToOffice, child: _locked('Word or PowerPoint', fullAccess)),
                 PopupMenuItem(
                   value: (c, d) => translateDocument(c, d, page: _shownPage(d)),
                   child: _locked('Translate', fullAccess || doc.translateUnlocked),
@@ -349,24 +350,33 @@ class _DocumentScreenState extends State<DocumentScreen> {
                     ),
                   ],
                 ),
-                if (pages.isNotEmpty)
+                if (pages.isNotEmpty) ...[
+                  const SizedBox(height: 4),
                   Row(
                     children: [
-                      Expanded(
-                        child: TextButton(
-                          onPressed: () => downloadImages(context, doc),
-                          child: const Text('Download as pictures', textAlign: TextAlign.center),
+                      for (final format in const [ExportFormat.word, ExportFormat.powerPoint])
+                        _SaveAs(
+                          OfficeIcon(format, size: 26),
+                          format.label,
+                          locked: !fullAccess,
+                          onTap: () => exportToOffice(context, doc, format),
                         ),
+                      _SaveAs(
+                        Icon(Icons.photo_library_outlined, size: 26, color: theme.colorScheme.primary),
+                        'Save pictures',
+                        onTap: () => downloadImages(context, doc),
                       ),
-                      if (watermark)
-                        Expanded(
-                          child: TextButton(
-                            onPressed: () => offerCleanPdf(context, doc),
-                            style: TextButton.styleFrom(foregroundColor: premiumText(context)),
-                            child: const Text('Remove ScanDoc watermark', textAlign: TextAlign.center),
-                          ),
-                        ),
                     ],
+                  ),
+                ],
+                if (pages.isNotEmpty && watermark)
+                  TextButton(
+                    onPressed: () => offerCleanPdf(context, doc),
+                    style: TextButton.styleFrom(
+                      foregroundColor: premiumText(context),
+                      visualDensity: VisualDensity.compact,
+                    ),
+                    child: const Text('Remove ScanDoc watermark', textAlign: TextAlign.center),
                   ),
               ],
             ),
@@ -382,6 +392,40 @@ class _DocumentScreenState extends State<DocumentScreen> {
           Flexible(child: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis)),
           if (!fullAccess) ...[const SizedBox(width: 6), const PremiumLock()],
         ],
+      );
+}
+
+/// One of the other files a document can be saved as, with its name below it.
+class _SaveAs extends StatelessWidget {
+  const _SaveAs(this.icon, this.label, {this.locked = false, required this.onTap});
+
+  final Widget icon;
+  final String label;
+  final bool locked;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) => Expanded(
+        child: InkWell(
+          borderRadius: BorderRadius.circular(14),
+          onTap: onTap,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 8),
+            child: Column(
+              children: [
+                Stack(
+                  clipBehavior: Clip.none,
+                  children: [icon, if (locked) const Positioned(top: -5, right: -10, child: PremiumLock())],
+                ),
+                const SizedBox(height: 4),
+                FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: Text(label, style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600)),
+                ),
+              ],
+            ),
+          ),
+        ),
       );
 }
 
