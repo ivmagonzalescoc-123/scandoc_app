@@ -37,6 +37,39 @@ class _Page {
     lines.add(PageTextLine(text, words.first.topLeft, words.last.topRight, words.first.bottomLeft, words));
   }
 
+  /// Writes like a pen: no letter is as high, as straight or in the same place as
+  /// the one before it. [sure] is what the recognizer thinks of its guess.
+  void hand(int x, int y, String text, {img.Color? color, double sure = 0}) {
+    final words = <PageTextLine>[], ink = color ?? img.ColorRgb8(30, 50, 160);
+    var left = x, i = 0;
+    for (final word in text.split(' ')) {
+      final start = left;
+      var top = image.height, bottom = 0;
+      for (final c in word.codeUnits) {
+        final letter = img.arial48.characters[c]!;
+        final one = img.Image(width: letter.xAdvance + 6, height: img.arial48.lineHeight, numChannels: 4);
+        img.drawChar(one, String.fromCharCode(c), font: img.arial48, x: 3, y: 0, color: ink);
+        final wide = one.width * const [0.62, 0.8, 0.55, 0.9, 0.7][i % 5];
+        final high = one.height * const [0.7, 0.98, 0.6, 0.85, 1.08, 0.66, 0.92][i % 7];
+        final turned = img.copyRotate(
+          img.copyResize(one, width: wide.round(), height: high.round(), interpolation: img.Interpolation.average),
+          angle: const [6, -9, 3, 11, -5][i % 5],
+        );
+        final from = y + const [0, 5, -4, 7, -2, 3][i % 6];
+        img.compositeImage(image, turned, dstX: left, dstY: from);
+        for (final dot in turned) {
+          if (dot.a < 128) continue;
+          (top, bottom) = (min(top, from + dot.y), max(bottom, from + dot.y));
+        }
+        left += (wide * 0.92).round();
+        i++;
+      }
+      words.add(PageTextLine(word, Point(start, top), Point(left, top), Point(start, bottom), null, sure));
+      left += 16;
+    }
+    lines.add(PageTextLine(text, words.first.topLeft, words.last.topRight, words.first.bottomLeft, words));
+  }
+
   void center(int y, String s, {img.BitmapFont? font}) =>
       text((image.width - wide(s, font ?? img.arial24)) ~/ 2, y, s, font: font);
 
@@ -49,6 +82,24 @@ class _Page {
 
   void box(int x1, int y1, int x2, int y2, [img.Color? color]) =>
       img.fillRect(image, x1: x1, y1: y1, x2: x2, y2: y2, color: color ?? _black);
+
+  /// How a phone sees it when the paper isn't flat: the middle of every line is
+  /// [high] dots lower than its ends, and more so further down.
+  ScanLayout? readCurved(double high) {
+    double down(num x, num y) => high * sin(x / image.width * pi) * (0.6 + 0.8 * y / image.height);
+    final photo = img.Image(width: image.width, height: image.height, numChannels: 4);
+    for (var y = 0; y < image.height; y++) {
+      for (var x = 0; x < image.width; x++) {
+        final from = (y - down(x, y)).clamp(0.0, image.height - 1.001), above = from.floor(), part = from - above;
+        final a = image.getPixel(x, above), b = image.getPixel(x, above + 1);
+        photo.setPixelRgb(x, y, a.r + (b.r - a.r) * part, a.g + (b.g - a.g) * part, a.b + (b.b - a.b) * part);
+      }
+    }
+    Point<num> at(Point<num> p) => Point(p.x, p.y + down(p.x, p.y));
+    PageTextLine bend(PageTextLine l) => PageTextLine(
+          l.text, at(l.topLeft), at(l.topRight), at(l.bottomLeft), l.words == null ? null : [for (final w in l.words!) bend(w)], l.sure);
+    return read(lines: [for (final l in lines) bend(l)], turned: photo);
+  }
 
   ScanLayout? read({List<PageTextLine>? lines, img.Image? turned}) {
     final picture = turned ?? image;
@@ -63,6 +114,24 @@ class _Page {
 
 String _text(ScanPart part) => (part as ScanParagraph).runs.map((r) => r.text).join();
 List<String> _texts(Iterable<ScanPart> parts) => [for (final p in parts) _text(p)];
+
+/// All text of a page, also in its tables and columns.
+String _all(Iterable<ScanPart> parts) => [
+      for (final part in parts)
+        switch (part) {
+          ScanParagraph() => _text(part),
+          ScanTable() => [for (final c in part.cells) _all(c.parts)].join(' '),
+          ScanColumns() => [for (final c in part.columns) _all(c.parts)].join(' '),
+        },
+    ].join(' ');
+
+/// The picture that has this place of the page, in dots of 150 per inch.
+ScanPicture? _pictureAt(ScanLayout layout, int x, int y) {
+  final left = x / 150 * 72, top = y / 150 * 72;
+  return layout.pictures
+      .where((p) => p.box.left <= left && p.box.right >= left && p.box.top <= top && p.box.bottom >= top)
+      .firstOrNull;
+}
 
 const _first = [
   'All members of the club are asked to come to the meeting that will be held in the',
@@ -92,6 +161,33 @@ void _expectNotice(ScanLayout layout) {
   expect(layout.pictures, isEmpty);
 }
 
+const _cells = [
+  ['Subject', 'Room', 'Units'],
+  ['Mathematics', 'Library', '3'],
+];
+
+/// Some text with a table below it.
+_Page _table() {
+  final page = _Page()..paragraph(150, 150, _first);
+  page.box(150, 300, 1090, 345, img.ColorRgb8(200, 215, 240));
+  // The last row has no line between its first two cells.
+  for (final y in [300, 345, 390, 435]) {
+    page.box(150, y, 1091, y + 1);
+  }
+  for (final (x, bottom) in [(150, 436), (500, 390), (800, 436), (1090, 436)]) {
+    page.box(x, 300, x + 1, bottom);
+  }
+  for (final (r, row) in _cells.indexed) {
+    for (final (c, s) in row.indexed) {
+      page.text([170, 520, 820][c], 308 + r * 45, s, bold: r == 0);
+    }
+  }
+  page
+    ..text(170, 398, 'Total')
+    ..text(820, 398, '9');
+  return page;
+}
+
 void main() {
   test('lines become paragraphs again, with their size and place', () {
     final layout = _notice().read()!;
@@ -112,6 +208,14 @@ void main() {
     final layout = page.read(lines: [for (final l in page.lines) turn(l)], turned: img.copyRotate(page.image, angle: 90))!;
     expect((layout.width, layout.height), (595.28, 841.89));
     _expectNotice(layout);
+  });
+
+  test('a photo of curved paper is typed too, and not kept as a picture', () {
+    for (final high in [8.0, 25.0, -40.0]) {
+      final layout = _notice().readCurved(high)!;
+      expect(_texts(layout.parts), ['Notice of Meeting', _first.join(' '), _second.join(' ')], reason: 'curved by $high');
+      expect(layout.pictures, isEmpty, reason: 'curved by $high');
+    }
   });
 
   test('text that was read without its words still works', () {
@@ -152,30 +256,116 @@ void main() {
     expect(drawn.first, closeTo((640 - 150) / 150 * 72, 2));
   });
 
-  test('a table keeps its cells, colors and lines', () {
-    final page = _Page()..paragraph(150, 150, _first);
-    page.box(150, 300, 1090, 345, img.ColorRgb8(200, 215, 240));
-    // The last row has no line between its first two cells.
-    for (final y in [300, 345, 390, 435]) {
-      page.box(150, y, 1091, y + 1);
-    }
-    for (final (x, bottom) in [(150, 436), (500, 390), (800, 436), (1090, 436)]) {
-      page.box(x, 300, x + 1, bottom);
-    }
-    final cells = [
-      ['Subject', 'Room', 'Units'],
-      ['Mathematics', 'Library', '3'],
-    ];
-    for (final (r, row) in cells.indexed) {
-      for (final (c, s) in row.indexed) {
-        page.text([170, 520, 820][c], 308 + r * 45, s, bold: r == 0);
+  group('What was written by hand', () {
+    test('stays a picture, and what is printed is typed', () {
+      final page = _Page()..paragraph(150, 150, _first);
+      for (final (i, (label, filled)) in [
+        ('Name:', 'Maria Clara Reyes'),
+        ('Address:', 'Quezon City'),
+        ('School:', 'San Roque National'),
+      ].indexed) {
+        final y = 330 + i * 80;
+        page
+          ..text(150, y, label)
+          ..box(270, y + 24, 1000, y + 25)
+          ..hand(300, y - 24, filled);
       }
-    }
-    page
-      ..text(170, 398, 'Total')
-      ..text(820, 398, '9');
+      final layout = page.read()!, text = _all(layout.parts);
+      expect(text, contains(_first.join(' ')));
+      for (final label in ['Name:', 'Address:', 'School:']) {
+        expect(text, contains(label));
+      }
+      for (final word in 'Maria Clara Reyes Quezon City San Roque National'.split(' ')) {
+        expect(text, isNot(contains(word)));
+      }
+      for (final y in [330, 410, 490]) {
+        final written = _pictureAt(layout, 340, y)!;
+        expect(written.front, isFalse);
+        // It keeps the color of the pen.
+        final picture = img.decodeJpg(written.jpeg)!;
+        expect(picture.any((dot) => dot.b > dot.r + 60), isTrue);
+      }
+    });
 
-    final layout = page.read()!, table = layout.parts.whereType<ScanTable>().single;
+    test('is told apart by how sure text recognition is, but not on a bad scan', () {
+      ScanLayout read(double Function(int line) sure) {
+        final page = _notice();
+        return page.read(lines: [
+          for (final (i, l) in page.lines.indexed)
+            PageTextLine(l.text, l.topLeft, l.topRight, l.bottomLeft, [
+              for (final w in l.words!) PageTextLine(w.text, w.topLeft, w.topRight, w.bottomLeft, null, sure(i)),
+            ]),
+        ])!;
+      }
+
+      _expectNotice(read((_) => 0.95));
+      _expectNotice(read((_) => 0.45));
+      _expectNotice(read((line) => line == 2 ? 0.7 : 0.95));
+    });
+
+    test('is one picture when the whole page is written', () {
+      final page = _Page();
+      for (final (i, s) in ['Dear Maria Clara', 'thank you for the books', 'we read them every day', 'with all our friends'].indexed) {
+        page.hand(150, 200 + i * 90, s);
+      }
+      final layout = page.read()!;
+      expect(layout.isPicture, isTrue);
+      expect((layout.width, layout.height), (595.28, 841.89));
+      expect(_notice().read()!.isPicture, isFalse);
+    });
+
+    test('is in front of the color of its cell', () {
+      final page = _Page()
+        ..paragraph(150, 150, _first)
+        ..box(500, 300, 1090, 460, img.ColorRgb8(255, 242, 200));
+      for (final y in [300, 380, 460]) {
+        page.box(150, y, 1091, y + 1);
+      }
+      for (final x in [150, 500, 1090]) {
+        page.box(x, 300, x + 1, 461);
+      }
+      page
+        ..text(170, 325, 'Name of parent')
+        ..text(170, 405, 'Relationship')
+        ..hand(530, 312, 'Jose Reyes')
+        ..hand(530, 392, 'Father');
+      final layout = page.read()!, table = layout.parts.whereType<ScanTable>().single;
+      expect([for (final c in table.cells) _all(c.parts)], ['Name of parent', '', 'Relationship', '']);
+      expect(table.cells[1].shade! & 255, closeTo(200, 14));
+      expect(_pictureAt(layout, 560, 335)!.front, isTrue);
+      expect(_pictureAt(layout, 560, 415)!.front, isTrue);
+    });
+
+    test('does not include what a computer filled in', () {
+      final page = _Page()
+        ..paragraph(150, 150, _first)
+        ..text(150, 300, 'Name:')
+        ..text(300, 300, 'Maria Clara Reyes')
+        ..box(230, 326, 800, 327);
+      final layout = page.read()!;
+      expect(_all(layout.parts), contains('Maria Clara Reyes'));
+      expect(layout.pictures, isEmpty);
+    });
+  });
+
+  test('lines keep their color', () {
+    final page = _Page()
+      ..center(150, 'San Isidro High School', font: img.arial48)
+      ..box(150, 230, 1090, 234, img.ColorRgb8(200, 30, 40))
+      ..paragraph(150, 300, [..._first, ..._second]);
+    final layout = page.read()!;
+    final colors = [
+      for (final l in layout.lines) l.color,
+      for (final p in layout.parts.whereType<ScanParagraph>()) ...[p.ruleAbove?.color, p.ruleBelow?.color],
+    ].nonNulls;
+    expect(colors, hasLength(1));
+    expect(colors.single >> 16, closeTo(200, 25));
+    expect(colors.single & 255, lessThan(90));
+  });
+
+  test('a table keeps its cells, colors and lines', () {
+    const cells = _cells;
+    final layout = _table().read()!, table = layout.parts.whereType<ScanTable>().single;
     expect((table.xs.length, table.ys.length), (4, 4));
     expect(table.xs[1] - table.xs[0], closeTo(350 / 150 * 72, 1));
     ScanCell cell(int row, int column) => table.cells.singleWhere((c) => c.row == row && c.column == column);
@@ -192,6 +382,13 @@ void main() {
     expect((cell(1, 0).parts.single as ScanParagraph).runs.any((r) => r.bold), isFalse);
     expect(cell(1, 1).left, greaterThan(0));
     // The colored row belongs to the table, and is no picture.
+    expect(layout.pictures, isEmpty);
+  });
+
+  test('a table on curved paper keeps its cells', () {
+    final layout = _table().readCurved(25)!, table = layout.parts.whereType<ScanTable>().single;
+    expect((table.xs.length, table.ys.length), (4, 4));
+    expect([for (final c in table.cells) ..._texts(c.parts)], unorderedEquals([..._cells.first, ..._cells.last, 'Total', '9']));
     expect(layout.pictures, isEmpty);
   });
 

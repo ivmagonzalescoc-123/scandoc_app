@@ -11,6 +11,7 @@ import '../services/marks.dart';
 import '../services/page_changes.dart';
 import '../services/page_text.dart';
 import '../services/storage.dart';
+import 'id_photo_store.dart';
 
 /// What it takes to change a locked document while it is open. This is only
 /// kept in memory.
@@ -33,6 +34,10 @@ class DocumentsStore extends ChangeNotifier {
   static const trashDays = 30;
 
   final Storage storage;
+
+  /// ID photos are no documents: they have their own list, which tells about its
+  /// own changes.
+  late final idPhotos = IdPhotoStore(storage);
 
   /// Also those in the trash.
   List<ScanDocument> _docs;
@@ -406,7 +411,12 @@ class DocumentsStore extends ChangeNotifier {
     return '$kind ${n.year}-${two(n.month)}-${two(n.day)} ${two(n.hour)}.${two(n.minute)}';
   }
 
-  Future<ScanDocument> _create(List<ScanPage> pages, {String? kind, PageSizeKey pageSize = PageSizeKey.auto}) async {
+  Future<ScanDocument> _create(
+    List<ScanPage> pages, {
+    String? kind,
+    PageSizeKey pageSize = PageSizeKey.auto,
+    bool isCard = false,
+  }) async {
     final now = DateTime.now();
     final doc = ScanDocument(
       id: newId(),
@@ -415,6 +425,7 @@ class DocumentsStore extends ChangeNotifier {
       updatedAt: now,
       pages: pages,
       pageSize: pageSize,
+      isCard: isCard,
     );
     await _commit([doc, ..._docs]);
     return doc;
@@ -452,6 +463,7 @@ class DocumentsStore extends ChangeNotifier {
       [await storage.storePageBytes(await _compose(photos), 'jpg')],
       kind: 'ID card',
       pageSize: PageSizeKey.a4,
+      isCard: true,
     );
   }
 

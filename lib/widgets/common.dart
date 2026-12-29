@@ -297,6 +297,49 @@ class _PasswordFieldState extends State<PasswordField> {
       );
 }
 
+/// A slider with its name above it.
+class LabeledSlider extends StatelessWidget {
+  const LabeledSlider(
+    this.label, {
+    super.key,
+    required this.value,
+    required this.min,
+    required this.max,
+    required this.onChanged,
+    this.onSliding,
+  });
+
+  final String label;
+  final double value, min, max;
+  final ValueChanged<double> onChanged;
+
+  /// Whether a finger is on it.
+  final ValueChanged<bool>? onSliding;
+
+  @override
+  Widget build(BuildContext context) => Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(label, style: const TextStyle(fontSize: 12)),
+          SizedBox(
+            height: 36,
+            child: Semantics(
+              label: label,
+              child: Slider(
+                value: value,
+                min: min,
+                max: max,
+                padding: const EdgeInsets.symmetric(horizontal: 14),
+                onChanged: onChanged,
+                onChangeStart: (_) => onSliding?.call(true),
+                onChangeEnd: (_) => onSliding?.call(false),
+              ),
+            ),
+          ),
+        ],
+      );
+}
+
 /// Shows a blocking progress dialog while [task] runs.
 Future<T> withProgress<T>(BuildContext context, String label, Future<T> Function() task) =>
     withSteps(context, label, (_) => task());

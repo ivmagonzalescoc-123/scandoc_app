@@ -158,7 +158,7 @@ void main() {
   test('Word gets the layout of a page: tabs, a table, columns and pictures', () async {
     final jpeg = img.encodeJpg(img.Image(width: 20, height: 20));
     ScanPicture picture(double top, {bool faint = false}) =>
-        (box: (left: 100, top: top, right: 200, bottom: top + 50), jpeg: jpeg, faint: faint);
+        (box: (left: 100, top: top, right: 200, bottom: top + 50), jpeg: jpeg, faint: faint, front: false);
     ScanCell cell(int row, int column, String text, {int columns = 1, int? shade}) => ScanCell(
           row, column, 1, columns, (left: 72, top: 100, right: 200, bottom: 120))
       ..parts = [_paragraph(text, 115)]
@@ -205,6 +205,54 @@ void main() {
     // A picture on the first page, and the page without text.
     expect('<w:drawing>'.allMatches(xml), hasLength(2));
     expect(parts.keys.where((n) => n.endsWith('.jpg')), hasLength(3));
+  });
+
+  test('Word gets the color of lines, and handwriting in front of a colored cell', () async {
+    final jpeg = img.encodeJpg(img.Image(width: 20, height: 20));
+    ScanPicture picture(double top, bool front) =>
+        (box: (left: 100, top: top, right: 200, bottom: top + 50), jpeg: jpeg, faint: false, front: front);
+    final cell = ScanCell(0, 0, 1, 1, (left: 72, top: 100, right: 523, bottom: 150))
+      ..shade = 0xFFF2C8
+      ..up = 0.5
+      ..down = 0.5;
+    final page = _layout([
+      _paragraph('Title', 80)..ruleBelow = (away: 4, thickness: 2, color: 0xC81E28),
+      ScanTable([72, 523], [100, 150], [cell], 5)..color = 0x808080,
+    ], pictures: [picture(100, true), picture(300, false)]);
+    final parts = open(
+      await written((doc, rootPath, path) => writeWord(doc, rootPath, path, layouts: {'1': page}), doc()),
+      'colors.docx',
+    );
+    final xml = parts['word/document.xml']!;
+    expect(RegExp(r'<w:bottom [^>]*w:color="C81E28"').hasMatch(xml), isTrue);
+    expect(xml, contains('w:color="808080"'));
+    expect('behindDoc="0"'.allMatches(xml), hasLength(1));
+  });
+
+  test('Word gets a page that was written by hand as a picture', () async {
+    final parts = open(
+      await written(
+        (doc, rootPath, path) => writeWord(doc, rootPath, path, layouts: {'1': ScanLayout.picture(595.28, 841.89)}),
+        doc(),
+      ),
+      'hand.docx',
+    );
+    // What was recognized on it is only a guess.
+    expect(RegExp('Notice of Meeting').allMatches(parts['word/document.xml']!), hasLength(1), reason: 'only on page 3');
+    // Beside the page without text.
+    expect(parts.keys.where((n) => n.endsWith('.jpg')), hasLength(2));
+  });
+
+  test('how sure text recognition was is kept with the text', () {
+    PageTextLine again(PageTextLine line) => PageTextLine.fromJson(jsonDecode(jsonEncode(line)) as List);
+    const at = Point(0, 0);
+    final line = again(const PageTextLine('Two words', at, at, at, [
+      PageTextLine('Two', at, at, at, null, 0.91),
+      PageTextLine('words', at, at, at),
+    ]));
+    expect([for (final w in line.words!) w.sure], [0.91, null]);
+    expect(line.sure, isNull);
+    expect(again(const PageTextLine('Old', at, at, at)).words, isNull);
   });
 
   test('Word gets the color of the paper, if all pages have the same', () async {

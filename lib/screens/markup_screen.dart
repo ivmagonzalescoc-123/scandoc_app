@@ -8,10 +8,15 @@ import 'package:provider/provider.dart';
 import '../models.dart';
 import '../services/marks.dart';
 import '../state/documents_store.dart';
+import '../state/membership_store.dart';
 import '../theme.dart';
+import '../widgets/attach_image.dart';
 import '../widgets/common.dart';
 import '../widgets/glass.dart';
 import 'signature_screen.dart';
+
+/// What someone wants to do first.
+enum MarkupStart { draw, sign, image }
 
 enum _Tool { move, pen, highlight }
 
@@ -24,15 +29,14 @@ const _slackAngle = 5 * math.pi / 180;
 /// This close to upright or sideways, a mark becomes exactly that.
 const _snapAngle = 3 * math.pi / 180;
 
-/// Draw, highlight, type and sign on a page. Pops with its marks, or null if
+/// Draw, highlight, type, sign and put images on a page. Pops with its marks, or null if
 /// cancelled.
 class MarkupScreen extends StatefulWidget {
-  const MarkupScreen({super.key, required this.page, this.sign = false, this.pageCount = 1});
+  const MarkupScreen({super.key, required this.page, this.start = MarkupStart.draw, this.pageCount = 1});
 
   final ScanPage page;
 
-  /// Whether to start with adding a signature.
-  final bool sign;
+  final MarkupStart start;
 
   /// How many pages get what is added here.
   final int pageCount;
@@ -44,9 +48,15 @@ class MarkupScreen extends StatefulWidget {
 class _MarkupScreenState extends State<MarkupScreen> {
   late List<Mark> _marks = widget.page.edits.marks;
   final List<List<Mark>> _undo = [];
-  late final Future<Uint8List> _image = context.read<DocumentsStore>().pageWithoutMarks(widget.page);
+  late final Future<Uint8List> _image = _open();
 
-  late _Tool _tool = widget.sign ? _Tool.move : _Tool.pen;
+  Future<Uint8List> _open() async {
+    final image = await context.read<DocumentsStore>().pageWithoutMarks(widget.page);
+    await openPictures(widget.page.edits.marks);
+    return image;
+  }
+
+  late _Tool _tool = widget.start == MarkupStart.draw ? _Tool.pen : _Tool.move;
   int _ink = inkColors.first.$1, _marker = _markers.first;
   double _thickness = 0.004;
   int? _selected;
@@ -72,9 +82,9 @@ class _MarkupScreenState extends State<MarkupScreen> {
   @override
   void initState() {
     super.initState();
-    if (!widget.sign) return;
+    if (widget.start == MarkupStart.draw) return;
     _image.then((_) {
-      if (mounted) _addSignature();
+      if (mounted) widget.start == MarkupStart.sign ? _addSignature() : _addImage();
     }, onError: (_) {}); // The page itself says that it could not be opened.
   }
 
@@ -201,7 +211,12 @@ class _MarkupScreenState extends State<MarkupScreen> {
   }
 
   double _limit(Mark mark, double size) =>
-      mark.type == MarkType.text ? size.clamp(0.008, 0.15) : size.clamp(0.05, 1.0);
+      switch (mark.type) {
+        MarkType.text => size.clamp(0.008, 0.15),
+        // The smallest ID photo on the largest paper.
+        MarkType.picture => size.clamp(0.03, 1.0),
+        _ => size.clamp(0.05, 1.0),
+      };
 
   void _resize(double by) => setState(() {
         _remember();
@@ -264,7 +279,7 @@ class _MarkupScreenState extends State<MarkupScreen> {
                                   color: Colors.white,
                                   borderRadius: BorderRadius.circular(16),
                                 ),
-                                child: CustomPaint(painter: _SignaturePreview(signature)),
+                                child: CustomPaint(painter: SignaturePreview(signature)),
                               ),
                             ),
                           ),
@@ -323,6 +338,28 @@ class _MarkupScreenState extends State<MarkupScreen> {
       ink: chosen.ink,
       turns: _turns,
     ));
+  }
+
+  /// An ID photo or ID card that was made in ScanDoc, or any other picture. Only
+  /// for Premium: an ad opens this screen for drawing and signing.
+  Future<void> _addImage() => requirePremium(context, 'Attaching images', _attach);
+
+  Future<void> _attach() async {
+    final chosen = await chooseAttachment(context);
+    if (chosen == null || !mounted) return;
+    final mark = Mark(
+      type: MarkType.picture,
+      color: 0xFF000000,
+      size: chosen.width,
+      picture: chosen.picture,
+      turns: _turns,
+    );
+    try {
+      await openPictures([mark]);
+      if (mounted) _place(mark);
+    } catch (e) {
+      if (mounted) showMessage(context, 'Could not open the image', '$e');
+    }
   }
 
   // ----------------------------------------------------------------- Screen
@@ -470,14 +507,16 @@ class _MarkupScreenState extends State<MarkupScreen> {
               child: Padding(
                 padding: EdgeInsets.symmetric(horizontal: 16),
                 child: Text(
-                  'Tap a text or signature to change it. With two fingers you can resize and turn it.',
+                  'Tap a text, signature or image to change it. With two fingers you can resize and turn it.',
                   textAlign: TextAlign.center,
                   style: TextStyle(fontSize: 13, color: Colors.white70),
                 ),
               ),
             )
           else ...[
-            for (final (i, color) in colors.indexed)
+            // A picture has its own colors.
+            if (selected?.type != MarkType.picture)
+              for (final (i, color) in colors.indexed)
               Semantics(
                 button: true,
                 selected: color == current,
@@ -560,6 +599,7 @@ class _MarkupScreenState extends State<MarkupScreen> {
           _tool = tool;
           _selected = null;
         });
+    final fullAccess = context.watch<MembershipStore>().hasFullAccess;
     return Row(
       children: [
         for (final (icon, label, active, action) in [
@@ -568,6 +608,7 @@ class _MarkupScreenState extends State<MarkupScreen> {
           (Icons.border_color, 'Highlight', _tool == _Tool.highlight, () => use(_Tool.highlight)),
           (Icons.title, 'Text', false, _addText),
           (Icons.draw_outlined, 'Signature', false, _addSignature),
+          (Icons.add_photo_alternate_outlined, 'Image', false, _addImage),
         ])
           Expanded(
             child: InkWell(
@@ -577,7 +618,14 @@ class _MarkupScreenState extends State<MarkupScreen> {
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    Icon(icon, color: active ? Brand.beam : Colors.white),
+                    Stack(
+                      clipBehavior: Clip.none,
+                      children: [
+                        Icon(icon, color: active ? Brand.beam : Colors.white),
+                        if (action == _addImage && !fullAccess)
+                          const Positioned(top: -5, right: -8, child: PremiumLock()),
+                      ],
+                    ),
                     const SizedBox(height: 4),
                     Text(label, style: TextStyle(fontSize: 11, color: active ? Brand.beam : Colors.white)),
                   ],
@@ -632,21 +680,4 @@ class _MarkupPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(_MarkupPainter old) => true;
-}
-
-class _SignaturePreview extends CustomPainter {
-  _SignaturePreview(this.signature);
-
-  final Signature signature;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final aspect = signatureAspect(signature.strokes);
-    final width = math.min(size.width - 32, (size.height - 20) / aspect);
-    canvas.translate((size.width - width) / 2, (size.height - width * aspect) / 2);
-    drawSignature(canvas, signature, width);
-  }
-
-  @override
-  bool shouldRepaint(_SignaturePreview old) => old.signature != signature;
 }

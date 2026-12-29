@@ -62,6 +62,9 @@ abstract final class OpeningAd {
     }
   }
 
+  /// Shows one to an admin, who never gets it otherwise. Throws if there is none.
+  static Future<void> preview() => player();
+
   static Future<void> _play() async {
     if (openingAdUnit.isEmpty) return;
     final ad = await _load<AppOpenAd>(
@@ -71,7 +74,7 @@ abstract final class OpeningAd {
         adLoadCallback: AppOpenAdLoadCallback(onAdLoaded: done, onAdFailedToLoad: fail),
       ),
       // ScanDoc doesn't wait longer than this to open.
-      patience: const Duration(seconds: 4),
+      patience: const Duration(seconds: 6),
     );
     await _show<AppOpenAd>(ad, listen: (callback) => ad.fullScreenContentCallback = callback, start: ad.show);
   }

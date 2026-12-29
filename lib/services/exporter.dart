@@ -156,11 +156,12 @@ Future<File?> createOffice(
   final word = format == ExportFormat.word;
   if (word && (await documentText(doc, storage, onPages: onPages, words: true)).isEmpty) return null;
   final file = await _exportFile(format.fileName(doc), another: another);
+  final layouts = word ? await _readLayouts(doc, storage, onLayouts) : const <String, ScanLayout>{};
   // Only pages that go in as pictures can show the watermark and page number.
   final pictures = {
     if (!doc.stamps.isNone)
       for (final page in doc.pages)
-        if (!word || (readPageText(storage.root.path, page) ?? const []).isEmpty)
+        if (!word || (layouts[page.id]?.isPicture ?? (readPageText(storage.root.path, page) ?? const []).isEmpty))
           page.id: '${file.parent.path}/${page.id}.stamped.jpg',
   };
   try {
@@ -168,7 +169,6 @@ Future<File?> createOffice(
       if (pictures[page.id] case final path?) await File(path).writeAsBytes(await picture(doc, page, storage));
     }
     if (word) {
-      final layouts = await _readLayouts(doc, storage, onLayouts);
       await writeWord(doc, storage.root.path, file.path, pictures: pictures, layouts: layouts);
     } else {
       await writePowerPoint(doc, storage.root.path, file.path, pictures: pictures);

@@ -1,7 +1,9 @@
 import 'dart:math';
 
 import 'font_widths.dart';
+import 'handwriting.dart';
 import 'image_ops.dart';
+import 'page_bend.dart';
 import 'page_ink.dart';
 import 'page_text.dart';
 import 'scan_layout.dart';
@@ -10,7 +12,7 @@ import 'scan_words.dart';
 
 /// Works out how a scanned page was made, so that it can be made again: its
 /// paragraphs, tables, columns and pictures. It only measures, on the phone
-/// itself. [lines] is the recognized text, with places on a picture of [width]
+/// itself. What was written by hand stays a picture. [lines] is the recognized text, with places on a picture of [width]
 /// by [height], and [pixels] the same picture in any size. [paper] is the size
 /// it should get; without one it follows from the shape of the page. Returns
 /// null if there is no text.
@@ -26,11 +28,38 @@ ScanLayout? readScan(
   final shape = sideways ? width / height : height / width;
   var (across, down) = paper ?? _paperFor(shape);
   if (paper != null && (across > down) != (shape < 1)) (across, down) = (down, across);
-  final ink = PageInk(pixels, width: min(across, down / shape), rotation: turn, tilt: tilt);
-  final reader = _Reader(ink, placeWords(lines, ink, width, height));
+  PageInk look([PageBend? bend, PageBend? lean]) =>
+      PageInk(pixels, width: min(across, down / shape), rotation: turn, tilt: tilt, bend: bend, lean: lean);
+  var ink = look(), words = placeWords(lines, ink, width, height);
+  // First roughly, by where the words were recognized, and then by their letters.
+  // Drawn lines were straight too.
+  for (final ground in [_middles, _grounds]) {
+    final bend = PageBend.find([...ground(words, ink), ...ink.curves(across: true)], before: ink.bend);
+    final lean = PageBend.find(ink.curves(across: false), before: ink.lean);
+    if (bend == null && lean == null) continue;
+    ink = look(bend ?? ink.bend, lean ?? ink.lean);
+    words = placeWords(lines, ink, width, height);
+  }
+  final reader = _Reader(ink, words);
   if (reader.lines.isEmpty) return null;
   return reader.read(across, down);
 }
+
+/// The middles of the words on each line.
+List<List<Point<double>>> _middles(List<List<ScanWord>> lines, PageInk ink) => [
+      for (final line in lines)
+        [for (final w in line) Point((w.box.left + w.box.right) / 2, (w.box.top + w.box.bottom) / 2)],
+    ];
+
+/// The places the words on each line stand on.
+List<List<Point<double>>> _grounds(List<List<ScanWord>> lines, PageInk ink) => [
+      for (final line in lines)
+        [
+          for (final w in line)
+            if (lettersOf(w.text) > 1)
+              if (ink.baseline([w.box]) case final y?) Point((w.box.left + w.box.right) / 2, y),
+        ],
+    ];
 
 /// How far to turn the picture so that its text is upright, in degrees, and how
 /// far it is from straight after that, in radians.
@@ -83,6 +112,12 @@ class _Reader {
   /// Lines close below names, where no line of text fits.
   final List<Rule> _drawn = [];
 
+  /// The colors of lines that are not black.
+  final Map<Rule, int> _colors = {};
+
+  /// Where something was written by hand, for words that stand together.
+  final List<Box> _written = [];
+
   /// Lines of a decorated border, which stay a picture.
   final Set<Rule> _border = {};
   double? _frame;
@@ -95,15 +130,46 @@ class _Reader {
     ink.erase(used.where(across.contains), across: true);
     ink.erase(used.where(down.contains), across: false);
     final free = [for (final r in across) if (!used.contains(r) && !_border.contains(r) && !_inPicture(r)) r];
+    _colors.addAll({for (final r in free) r: ?_colorOf([r], const [])});
     ink.erase(free, across: true);
 
     measureWords(lines, ink);
+    if (_takeWritten(free)) return ScanLayout.picture(paperWidth, paperHeight);
+    // Strokes of handwriting can look like a line.
+    for (final box in _written) {
+      free.removeWhere((r) {
+        final own = r.at > box.top &&
+            r.at < box.bottom &&
+            r.start > box.left &&
+            r.end < box.right &&
+            r.length < (box.right - box.left) * 0.8;
+        if (own) ink.mend(r, r.start - 1, r.end + 1, all: true);
+        return own;
+      });
+    }
+    // Handwriting crosses the line it is on. Printed text doesn't.
+    for (final r in free) {
+      final on = [
+        for (final line in lines)
+          for (final w in line)
+            if (w.box.bottom > r.at - 4 && w.box.top < r.at + 4 && w.box.right > r.start && w.box.left < r.end) w.box,
+      ]..sort((a, b) => a.left.compareTo(b.left));
+      var from = r.start;
+      for (final box in on) {
+        if (box.left - 2 > from) ink.mend(r, from, box.left - 2);
+        from = max(from, box.right + 2);
+      }
+      if (r.end > from) ink.mend(r, from, r.end);
+    }
     font = findFont(lines);
     body = findLooks(lines, ink, font);
     // Cells of a table show their color themselves.
     for (final cell in tables.expand((t) => t.cells)) {
       cell.shade = ink.shadeOf(cell.box);
-      if (cell.shade != null) ink.clear(cell.box);
+      if (cell.shade == null) continue;
+      final b = cell.box;
+      ink.clear(b);
+      ink.fade((left: b.left + 2.5, top: b.top + 2.5, right: b.right - 2.5, bottom: b.bottom - 2.5));
     }
     final pictures = _findPictures();
     final words = [for (final line in lines) ...line];
@@ -140,7 +206,10 @@ class _Reader {
       frame: _frame,
       lines: [
         for (final r in _drawn)
-          (left: r.start + x, top: r.at - r.thickness / 2 + y, right: r.end + x, bottom: r.at + r.thickness / 2 + y),
+          (
+            box: (left: r.start + x, top: r.at - r.thickness / 2 + y, right: r.end + x, bottom: r.at + r.thickness / 2 + y),
+            color: _colors[r],
+          ),
       ],
       tint: ink.tint,
       pictures: [
@@ -150,6 +219,7 @@ class _Reader {
             box: (left: p.box.left + x, top: p.box.top + y, right: p.box.right + x, bottom: p.box.bottom + y),
             jpeg: p.jpeg,
             faint: p.faint,
+            front: p.front,
           ),
       ],
     );
@@ -191,6 +261,12 @@ class _Reader {
   /// Whether a line is a stroke of a signature or a logo: there is more ink
   /// right beside it.
   bool _inPicture(Rule rule) {
+    // The top of something round goes on down at both ends.
+    bool bends(double left, double right) => [(rule.at - 7, rule.at - 2.5), (rule.at + 2.5, rule.at + 7)].any((side) {
+          final box = (left: left, top: side.$1, right: right, bottom: side.$2);
+          return !lines.any((l) => l.any((w) => overlap(w.box, box) > 0)) && ink.inkIn(box) != null;
+        });
+    if (rule.length < 200 && bends(rule.start - 9, rule.start + 1) && bends(rule.end - 1, rule.end + 9)) return true;
     var beside = 0.0;
     for (var x = rule.start; x < rule.end; x += 6) {
       final end = min(x + 6, rule.end);
@@ -201,6 +277,42 @@ class _Reader {
       }
     }
     return beside > rule.length * 0.5;
+  }
+
+  /// Takes the words away that were written by hand, and keeps where they are.
+  /// Returns whether that is about the whole page.
+  bool _takeWritten(List<Rule> free) {
+    final hand = findHandwriting(lines, ink, free);
+    if (hand.isEmpty) return false;
+    var written = 0, printed = 0;
+    for (final line in lines) {
+      var together = false;
+      for (final word in line) {
+        if (!hand.contains(word)) {
+          printed += lettersOf(word.text);
+          together = false;
+          continue;
+        }
+        written += lettersOf(word.text);
+        final b = word.box, room = (b.bottom - b.top) * 0.2;
+        final around = (left: b.left - room, top: b.top - room, right: b.right + room, bottom: b.bottom + room);
+        final last = together ? _written.last : null;
+        if (last != null && b.left - last.right < room * 12) {
+          _written.last = (
+            left: min(last.left, around.left),
+            top: min(last.top, around.top),
+            right: max(last.right, around.right),
+            bottom: max(last.bottom, around.bottom),
+          );
+        } else {
+          _written.add(around);
+        }
+        together = true;
+      }
+      line.removeWhere(hand.contains);
+    }
+    lines.removeWhere((l) => l.isEmpty);
+    return printed == 0 || written > 40 && printed * 15 < written;
   }
 
   // ------------------------------------------------------------------ Tables
@@ -246,7 +358,9 @@ class _Reader {
         upright.map((d) => d.start).reduce(min),
         upright.map((d) => d.end).reduce(max),
       ]);
-      if (xs.length < 2 || ys.length < 2 || xs.last - xs.first < 24 || ys.last - ys.first < 12) continue;
+      // Smaller ones are strokes of a signature or of large letters.
+      if (xs.length < 2 || ys.length < 2 || xs.last - xs.first < 60 || ys.last - ys.first < 14) continue;
+      if (_strokes(flat, upright)) continue;
       final alone = xs.length == 2 && ys.length == 2;
       if (alone && xs.last - xs.first > ink.width * 0.8 && ys.last - ys.first > ink.height * 0.8) {
         // A decorated border is a picture. Word can draw a plain one.
@@ -270,16 +384,37 @@ class _Reader {
     return used;
   }
 
-  bool _colored(Rule r, bool flat) {
+  (double, double, double)? _inkOf(Rule r, bool flat) {
     final thick = r.thickness / 2 + 0.4;
-    final color = ink.colorIn(
+    return ink.colorIn(
       flat
           ? (left: r.start, top: r.at - thick, right: r.end, bottom: r.at + thick)
           : (left: r.at - thick, top: r.start, right: r.at + thick, bottom: r.end),
     );
-    if (color == null) return false;
-    final (red, green, blue) = color;
-    return max(red, max(green, blue)) - min(red, min(green, blue)) > 0.18;
+  }
+
+  static double _strength((double, double, double) color) =>
+      max(color.$1, max(color.$2, color.$3)) - min(color.$1, min(color.$2, color.$3));
+
+  /// Whether these lines are only what is straight in a few words.
+  bool _strokes(Set<Rule> flat, Set<Rule> upright) {
+    final high = middleOf([for (final line in lines) for (final w in line) w.box.bottom - w.box.top], 12);
+    return upright.every((r) => r.length < high * 1.6) && flat.every((r) => r.length < high * 8);
+  }
+
+  bool _colored(Rule r, bool flat) => switch (_inkOf(r, flat)) { final color? => _strength(color) > 0.18, _ => false };
+
+  /// The color most of these lines have, or null if that is black. A thin black
+  /// line is gray in a scan, but never this light.
+  int? _colorOf(Iterable<Rule> flat, Iterable<Rule> upright) {
+    final colors = [for (final r in flat) ?_inkOf(r, true), for (final r in upright) ?_inkOf(r, false)];
+    if (colors.isEmpty) return null;
+    final color = (
+      middleOf([for (final c in colors) c.$1]),
+      middleOf([for (final c in colors) c.$2]),
+      middleOf([for (final c in colors) c.$3]),
+    );
+    return _strength(color) > 0.18 || min(color.$1, min(color.$2, color.$3)) > 0.5 ? ink.onPaper(color) : null;
   }
 
   static bool _touch(Rule across, Rule down, double near) =>
@@ -353,7 +488,7 @@ class _Reader {
     }
     rooms.sort();
     final margin = rooms.isEmpty ? 5.4 : rooms[rooms.length ~/ 20].clamp(1.0, 5.4);
-    tables.add(ScanTable(xs, ys, cells, margin));
+    tables.add(ScanTable(xs, ys, cells, margin)..color = _colorOf(flat, upright));
   }
 
   void _fillCell(ScanTable table, ScanCell cell, List<ScanWord> words) {
@@ -402,7 +537,8 @@ class _Reader {
     }
     lines.removeWhere((l) => l.isEmpty);
     final size = ink.width * ink.height;
-    final large = <InkPart>[];
+    final colored = [for (final t in tables) for (final c in t.cells) if (c.shade != null) c];
+    final large = <InkPart>[], front = <(InkPart, ScanCell)>[];
     var parts = <InkPart>[];
     for (final part in ink.leftovers()) {
       final b = part.box, w = b.right - b.left, h = b.bottom - b.top;
@@ -410,6 +546,19 @@ class _Reader {
       final edge = b.left < 2 || b.top < 2 || b.right > ink.width - 2 || b.bottom > ink.height - 2;
       if (edge && min(w, h) < 14) {
         ink.drop(part, paper: false);
+        continue;
+      }
+      final written = _written.any((w) => overlap(w, b) > 0);
+      final cell = colored.where((c) => _holds(c.box, (b.left + b.right) / 2, (b.top + b.bottom) / 2)).firstOrNull;
+      if (cell != null) {
+        // The edges of printed letters and of the cell are left there too.
+        final clear = max(w, h) > 12 && part.ink > 12 && !lines.any((l) => l.any((o) => overlap(around(o), b) > 0));
+        written || clear ? front.add((part, cell)) : ink.drop(part, paper: false);
+        continue;
+      }
+      // Also the dots and commas of handwriting.
+      if (written && areaOf(b) < size * 0.3) {
+        parts.add(part);
         continue;
       }
       if (_bulletOf(part) case final bullet?) {
@@ -423,14 +572,28 @@ class _Reader {
       // A border around the page has other things in it.
       (areaOf(b) > size * 0.3 && part.fill < 0.3 ? large : parts).add(part);
     }
-    // Pieces that cover each other are one picture.
-    parts = _joined(parts, 3);
+    // Words written next to each other are one picture, so that they move
+    // together.
+    for (final box in _written) {
+      final own = [for (final p in parts) if (overlap(p.box, box) > 0) p];
+      if (own.length < 2) continue;
+      parts = [for (final p in parts) if (!own.contains(p)) p, own.reduce((a, b) => a + b)];
+    }
+    // Pieces that cover each other are one picture. Word gets slow with too many.
+    for (var near = 3.0; near < 100; near *= 2) {
+      parts = _joined(parts, near);
+      if (parts.length <= 60) break;
+    }
     for (final part in parts) {
       // Text in the middle of a dark picture is part of it, but not on a plain
       // ground, such as the bar of a letterhead.
-      if (part.fill < 0.25) continue;
+      if (part.fill < 0.25 || _written.any((w) => overlap(w, part.box) > 0)) continue;
       for (final line in lines) {
-        line.removeWhere((w) => !w.lifted && overlap(w.box, part.box) > areaOf(w.box) * 0.6);
+        line.removeWhere((w) {
+          if (w.lifted || overlap(w.box, part.box) <= areaOf(w.box) * 0.6) return false;
+          ink.give(around(w), part);
+          return true;
+        });
       }
     }
     lines.removeWhere((l) => l.isEmpty);
@@ -451,12 +614,16 @@ class _Reader {
           // Text over a letter leaves only bits of it.
           bits.where((b) => _near(b.box, part.box, 24)).fold(part, (sum, b) => sum + b),
     ];
-    ScanPicture picture(InkPart part, {bool faint = false}) => (box: part.box, jpeg: ink.cut(part), faint: faint);
+    ScanPicture picture(InkPart part, {bool faint = false}) =>
+        (box: part.box, jpeg: ink.cut(part), faint: faint, front: false);
     // What comes first is behind the rest.
     return [
       for (final part in groups) picture(part, faint: true),
       for (final part in [...large, ...boxes]) picture(part),
-      for (final part in (parts..sort((a, b) => areaOf(b.box).compareTo(areaOf(a.box)))).take(60)) picture(part),
+      for (final part in parts..sort((a, b) => areaOf(b.box).compareTo(areaOf(a.box)))) picture(part),
+      for (final cell in {for (final (_, cell) in front) cell})
+        if ([for (final (part, c) in front) if (c == cell) part].reduce((a, b) => a + b) case final part)
+          (box: part.box, jpeg: ink.cut(part, ground: ink.groundIn(cell.box)), faint: false, front: true),
     ];
   }
 
@@ -658,10 +825,10 @@ class _Reader {
       final above = texts.where((p) => p.baselines.last < rule.at + 1).lastOrNull;
       final below = texts.where((p) => p.baselines.first > rule.at).firstOrNull;
       if (above != null && above.ruleBelow == null && rule.at - above.baselines.last < 32) {
-        above.ruleBelow = (away: rule.at - above.baselines.last, thickness: rule.thickness);
+        above.ruleBelow = (away: rule.at - above.baselines.last, thickness: rule.thickness, color: _colors[rule]);
       } else if (below != null && below.baselines.first - rule.at < 40) {
         final away = below.baselines.first - font.above * below.size - rule.at;
-        below.ruleAbove = (away: away.clamp(0, 30), thickness: rule.thickness);
+        below.ruleAbove = (away: away.clamp(0, 30), thickness: rule.thickness, color: _colors[rule]);
       } else {
         parts
           ..addAll(findParagraphs([ScanRow(rule.at - 1.5, body, [ScanPiece.line(rule.start, rule.end)])], left, right, font))

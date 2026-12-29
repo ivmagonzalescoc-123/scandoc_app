@@ -8,7 +8,6 @@ import 'package:url_launcher/url_launcher.dart';
 import '../config.dart';
 import '../models.dart';
 import '../services/code_scanner.dart';
-import '../services/id_photo.dart';
 import '../services/scanner.dart';
 import '../state/documents_store.dart';
 import '../state/membership_store.dart';
@@ -20,11 +19,11 @@ import '../widgets/document_selection.dart';
 import '../widgets/folders.dart';
 import '../widgets/glass.dart';
 import '../widgets/home_clip.dart';
+import '../widgets/id_photo_actions.dart';
 import '../widgets/news.dart';
 import '../widgets/paper_preview.dart';
 import '../widgets/wordmark.dart';
 import 'document_screen.dart';
-import 'id_photo_screen.dart';
 import 'page_editor_screen.dart';
 import 'trash_screen.dart';
 
@@ -64,19 +63,15 @@ enum CaptureMode {
 }
 
 class DocumentsTab extends StatefulWidget {
-  const DocumentsTab({super.key, required this.selection, this.onBusy});
+  const DocumentsTab({super.key, required this.selection});
 
   final DocumentSelection selection;
 
-  /// Called when a scan starts, and when it is saved or cancelled, even if this
-  /// tab is gone by then.
-  final ValueChanged<bool>? onBusy;
-
   @override
-  State<DocumentsTab> createState() => DocumentsTabState();
+  State<DocumentsTab> createState() => _DocumentsTabState();
 }
 
-class DocumentsTabState extends State<DocumentsTab> {
+class _DocumentsTabState extends State<DocumentsTab> {
   bool _busy = false;
 
   /// The folder that was chosen last. It can be gone by now.
@@ -86,13 +81,10 @@ class DocumentsTabState extends State<DocumentsTab> {
   String? _folderIn(DocumentsStore store) => store.folders.contains(_chosen) ? _chosen : null;
 
   /// Scans one page or many: the scanner lets people add pages until they are done.
-  Future<void> scan() async {
-    if (_busy) return;
-    await _capture(
-      () => runScanner(context, ScanMode.batch),
-      (store, images, progress) => store.createFromScan(images, onProgress: progress),
-    );
-  }
+  Future<void> _scan() => _capture(
+        () => runScanner(context, ScanMode.batch),
+        (store, images, progress) => store.createFromScan(images, onProgress: progress),
+      );
 
   void _start(CaptureMode mode) {
     void run() => switch (mode) {
@@ -126,39 +118,10 @@ class DocumentsTabState extends State<DocumentsTab> {
     mode.isFree ? run() : requirePremium(context, name, run);
   }
 
-  /// ID photos to print, from one photo of a person.
+  /// ID photos stay in their own tab. Only a sheet to print is a document.
   Future<void> _makeIdPhoto() async {
-    final camera = await showGlassSheet<bool>(
-      context,
-      title: 'Make ID photos',
-      builder: (sheet) => [
-        for (final (camera, icon, title, note) in const [
-          (true, Icons.photo_camera_outlined, 'Take a photo', 'Ask someone to take it, from the chest up'),
-          (false, Icons.photo_library_outlined, 'Choose a photo', 'From this phone'),
-        ])
-          ListTile(
-            leading: Icon(icon),
-            title: Text(title),
-            subtitle: Text(note),
-            onTap: () => Navigator.pop(sheet, camera),
-          ),
-      ],
-    );
-    if (camera == null || !mounted) return;
-    try {
-      final picked = camera ? await takePhoto() : await pickPhoto();
-      if (picked == null) return;
-      final photo = await openPhoto(picked);
-      if (!mounted) return photo.dispose();
-      final id = await Navigator.of(context).push(
-        MaterialPageRoute<String>(builder: (_) => IdPhotoScreen(photo: photo)),
-      );
-      if (id == null || !mounted) return;
-      final doc = context.read<DocumentsStore>().byId(id);
-      if (doc != null) _openNew(doc);
-    } catch (e) {
-      if (mounted) showMessage(context, 'Could not open the photo', '$e');
-    }
+    final doc = await makeIdPhoto(context, saysWhere: true);
+    if (doc != null && mounted) await _openNew(doc);
   }
 
   /// One side of a card, or the front and then the back. Always makes one page.
@@ -271,9 +234,7 @@ class DocumentsTabState extends State<DocumentsTab> {
     Future<List<String>> Function() scan,
     Future<ScanDocument> Function(DocumentsStore store, List<String> images, void Function(int done) progress) save,
   ) async {
-    final onBusy = widget.onBusy;
     setState(() => _busy = true);
-    onBusy?.call(true);
     try {
       final images = await scan();
       if (images.isEmpty || !mounted) return;
@@ -288,7 +249,6 @@ class DocumentsTabState extends State<DocumentsTab> {
       if (mounted) showMessage(context, 'Could not save scan', '$e');
     } finally {
       if (mounted) setState(() => _busy = false);
-      onBusy?.call(false);
     }
   }
 
@@ -385,19 +345,13 @@ class DocumentsTabState extends State<DocumentsTab> {
                 Row(
                   spacing: 12,
                   children: [
-                    for (final (icon, label, import) in [
-                      (Icons.photo_library_outlined, 'Import photos', _importPhotos),
-                      (Icons.picture_as_pdf_outlined, 'Import PDF', _importPdf),
-                    ])
-                      Expanded(
-                        child: OutlinedButton.icon(
-                          onPressed: _busy ? null : import,
-                          // Little room beside it, so it stays on one line on a small phone.
-                          style: const ButtonStyle(padding: WidgetStatePropertyAll(EdgeInsets.symmetric(horizontal: 6))),
-                          icon: Icon(icon),
-                          label: Text(label),
-                        ),
-                      ),
+                    Expanded(
+                      child: _ImportButton(Icons.photo_library_outlined, 'Import photos', _busy ? null : _importPhotos),
+                    ),
+                    _ScanButton(_busy ? null : _scan),
+                    Expanded(
+                      child: _ImportButton(Icons.picture_as_pdf_outlined, 'Import PDF', _busy ? null : _importPdf),
+                    ),
                   ],
                 ),
                 const SizedBox(height: 16),
@@ -625,6 +579,77 @@ class _ScanBed extends StatelessWidget {
   }
 }
 
+/// The button the app is for, between the two ways to import: larger, round and
+/// in the colors of the scanner.
+class _ScanButton extends StatelessWidget {
+  const _ScanButton(this.onTap);
+
+  final VoidCallback? onTap;
+
+  static const _size = 72.0;
+
+  @override
+  Widget build(BuildContext context) => Semantics(
+        button: true,
+        enabled: onTap != null,
+        label: 'Scan',
+        excludeSemantics: true,
+        onTap: onTap,
+        child: Tooltip(
+          message: 'Scan',
+          excludeFromSemantics: true,
+          child: Opacity(
+            opacity: onTap == null ? 0.5 : 1,
+            child: DecoratedBox(
+              decoration: const BoxDecoration(
+                shape: BoxShape.circle,
+                gradient: Brand.bed,
+                boxShadow: [BoxShadow(color: Color(0x660A6C96), blurRadius: 18, offset: Offset(0, 8))],
+              ),
+              child: Material(
+                type: MaterialType.transparency,
+                shape: const CircleBorder(),
+                clipBehavior: Clip.antiAlias,
+                child: InkWell(
+                  onTap: onTap == null
+                      ? null
+                      : () {
+                          HapticFeedback.lightImpact();
+                          onTap!();
+                        },
+                  child: const SizedBox.square(dimension: _size, child: Icon(Icons.add, size: 38, color: Colors.white)),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+}
+
+/// Has its icon above the name, because there is little room beside the scan
+/// button on a small phone.
+class _ImportButton extends StatelessWidget {
+  const _ImportButton(this.icon, this.label, this.onTap);
+
+  final IconData icon;
+  final String label;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) => OutlinedButton(
+        onPressed: onTap,
+        style: const ButtonStyle(
+          minimumSize: WidgetStatePropertyAll(Size.fromHeight(64)),
+          padding: WidgetStatePropertyAll(EdgeInsets.symmetric(horizontal: 6, vertical: 8)),
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          spacing: 4,
+          children: [Icon(icon, size: 22), FittedBox(fit: BoxFit.scaleDown, child: Text(label))],
+        ),
+      );
+}
+
 /// A small page with one or both sides of a card on it.
 class _CardPage extends StatelessWidget {
   const _CardPage({required this.both});
@@ -724,7 +749,7 @@ class _EmptyState extends StatelessWidget {
           Text('No documents yet', style: Theme.of(context).textTheme.titleMedium),
           const SizedBox(height: 8),
           Text(
-            'Your scans are kept here, on this phone only. Tap Scan below, for one page or a whole stack.',
+            'Your scans are kept here, on this phone only. Tap + above, for one page or a whole stack.',
             textAlign: TextAlign.center,
             style: TextStyle(color: muted),
           ),

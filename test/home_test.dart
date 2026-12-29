@@ -30,6 +30,9 @@ class _Clip implements ui.Codec {
   final ui.Image picture;
   final Duration work;
   static int decoded = 0;
+
+  /// Holds the next pictures back, like a phone that is busy with something else.
+  static Completer<void>? busy;
   bool freed = false;
 
   @override
@@ -43,6 +46,7 @@ class _Clip implements ui.Codec {
     decoded++;
     final watch = Stopwatch()..start();
     while (watch.elapsed < work) {}
+    await busy?.future;
     return _Frame(picture.clone());
   }
 
@@ -100,18 +104,45 @@ void main() {
       return _Clip.decoded > before;
     }
 
-    testWidgets('plays three times, and then costs nothing', (tester) async {
+    final shown = find.byKey(const ValueKey('clip'));
+
+    testWidgets('loops for as long as someone looks at it', (tester) async {
       await show(tester);
       expect(opened, isEmpty, reason: 'It waits until the app has opened.');
       expect(find.text('Put a page\nin view'), findsOneWidget);
-      await run(tester, const Duration(seconds: 3));
-      expect(_Clip.decoded, inInclusiveRange(4, 6), reason: 'One play, and the pause after it.');
-      await run(tester, const Duration(seconds: 20));
-      expect(_Clip.decoded, 13);
-      expect(clip.freed, isTrue);
-      expect(tester.binding.hasScheduledFrame, isFalse);
-      await run(tester, const Duration(seconds: 20));
+      await run(tester, const Duration(seconds: 2));
+      expect(shown, findsOneWidget);
+      // Each round takes 2.3 seconds with the pause before it.
+      for (var round = 0; round < 5; round++) {
+        final before = _Clip.decoded;
+        await run(tester, const Duration(milliseconds: 2400));
+        expect(_Clip.decoded - before, inInclusiveRange(4, 5));
+        expect(shown, findsOneWidget);
+      }
       expect(opened, hasLength(1));
+      await tester.pumpWidget(const SizedBox());
+      expect(clip.freed, isTrue);
+    });
+
+    testWidgets('waits for a picture that is late, and never jumps back to the start', (tester) async {
+      await show(tester, pictures: 100);
+      await run(tester, const Duration(milliseconds: 2600));
+      expect(find.text('Find the\nedges'), findsOneWidget);
+      addTearDown(() => _Clip.busy = null);
+      for (var i = 0; i < 2; i++) {
+        final busy = _Clip.busy = Completer<void>();
+        await run(tester, const Duration(milliseconds: 1500));
+        final before = tester.widget<RawImage>(shown).image;
+        await run(tester, const Duration(milliseconds: 500));
+        expect(tester.widget<RawImage>(shown).image, same(before), reason: 'the last one stays');
+        _Clip.busy = null;
+        busy.complete();
+        await run(tester, const Duration(milliseconds: 400));
+        expect(tester.widget<RawImage>(shown).image, isNot(same(before)));
+        expect(find.text('Put a page\nin view'), findsNothing);
+      }
+      expect(opened, hasLength(1));
+      await tester.pumpWidget(const SizedBox());
     });
 
     testWidgets('draws nothing between two pictures', (tester) async {
@@ -211,12 +242,25 @@ void main() {
       expect(opened, isEmpty);
     });
 
-    // Last, because the phone isn't asked again until the app starts again.
-    testWidgets('gives up on a phone that is too slow for it', (tester) async {
-      await show(tester, pictures: 100, work: const Duration(milliseconds: 36));
-      await run(tester, const Duration(seconds: 10));
+    // These are last, because the phone isn't asked again until the app starts again.
+    testWidgets('uses the small file when the large one takes too long', (tester) async {
+      await show(tester, pictures: 100, work: const Duration(milliseconds: 28));
+      await run(tester, const Duration(seconds: 5));
+      expect(opened, [true, false]);
+      expect(shown, findsOneWidget);
+      await tester.pumpWidget(const SizedBox());
+      await show(tester);
+      await run(tester, const Duration(seconds: 3));
+      expect(opened, [false]);
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('is a picture on a phone that is too slow for both', (tester) async {
+      await show(tester, pictures: 100, work: const Duration(milliseconds: 50));
+      await run(tester, const Duration(seconds: 5));
       expect(clip.freed, isTrue);
-      expect(_Clip.decoded, lessThan(20));
+      expect(shown, findsNothing);
+      expect(_Clip.decoded, lessThan(8));
       await show(tester, around: (clip) => Align(child: clip));
       await run(tester, const Duration(seconds: 10));
       expect(opened, isEmpty);

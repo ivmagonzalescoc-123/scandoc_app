@@ -146,10 +146,10 @@ class Storage {
   // Static, so the isolates don't try to copy the whole Storage object.
   static Future<bool> _isUpright(Uint8List jpeg) => Isolate.run(() => isUpright(jpeg));
 
-  static Future<Uint8List> encodeJpeg(ByteData rgba, int width, int height) => Isolate.run(
+  static Future<Uint8List> encodeJpeg(ByteData rgba, int width, int height, {int quality = 95}) => Isolate.run(
         () => img.encodeJpg(
           img.Image.fromBytes(width: width, height: height, bytes: rgba.buffer, numChannels: 4),
-          quality: 95,
+          quality: quality,
         ),
       );
 

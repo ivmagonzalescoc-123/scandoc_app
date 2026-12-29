@@ -3,7 +3,6 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
-import '../config.dart';
 import '../services/scanner.dart';
 import '../state/documents_store.dart';
 import '../state/membership_store.dart';
@@ -15,8 +14,8 @@ import 'password_screen.dart';
 import 'terms_screen.dart';
 import 'trash_screen.dart';
 
-/// How the app works, and the security of the account. Who someone is and what
-/// they paid for is under Profile.
+/// How the app works, and the security of the account. Who someone is, what they
+/// paid for and logging out are under Profile.
 class SettingsTab extends StatelessWidget {
   const SettingsTab({super.key});
 
@@ -27,21 +26,6 @@ class SettingsTab extends StatelessWidget {
       final sure = await showDialog<bool>(context: context, builder: (_) => const _NoLimitDialog());
       if (sure == true) await membership.setLimitsPages(false);
     });
-  }
-
-  Future<void> _signOut(BuildContext context) async {
-    final membership = context.read<MembershipStore>();
-    final premium = membership.isPremium && !freeForAll;
-    final ok = await confirm(
-      context,
-      title: 'Log out?',
-      body: premium
-          ? 'Your documents stay on this device. Premium features stay locked until you log in again.'
-          : 'Your documents stay on this device.',
-      action: 'Log out',
-      destructive: true,
-    );
-    if (ok) await membership.signOut();
   }
 
   @override
@@ -150,14 +134,6 @@ class SettingsTab extends StatelessWidget {
               ],
             ),
           ),
-          if (membership.user != null) ...[
-            const SizedBox(height: 24),
-            OutlinedButton.icon(
-              onPressed: () => _signOut(context),
-              icon: const Icon(Icons.logout),
-              label: const Text('Log out'),
-            ),
-          ],
         ],
       ),
     );

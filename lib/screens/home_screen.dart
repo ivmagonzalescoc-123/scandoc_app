@@ -11,6 +11,7 @@ import '../widgets/nav_bar.dart';
 import '../widgets/news.dart';
 import 'admin/admin_tab.dart';
 import 'documents_tab.dart';
+import 'id_photos_tab.dart';
 import 'profile_tab.dart';
 import 'settings_tab.dart';
 import 'terms_screen.dart';
@@ -27,16 +28,6 @@ class _HomeScreenState extends State<HomeScreen> {
   final _selection = DocumentSelection();
   late final NewsStore _news = context.read<NewsStore>();
   bool _announcing = false;
-
-  /// The Scan button in the tab bar starts what the Documents tab does.
-  final _documents = GlobalKey<DocumentsTabState>();
-  bool _scanning = false;
-
-  void _scan() {
-    // The new document opens above the list it is in.
-    setState(() => _tab = 0);
-    _documents.currentState?.scan();
-  }
 
   /// Shows a new version or a new memo, unless someone is already busy
   /// elsewhere in the app. Then it waits for the next time.
@@ -85,33 +76,28 @@ class _HomeScreenState extends State<HomeScreen> {
     if (context.select<MembershipStore, bool>((m) => m.mustAcceptTerms)) return const AgreeScreen();
     final isStaff = context.select<MembershipStore, bool>((m) => m.isStaff);
     // The Admin tab disappears if the role is taken away while it is open.
-    final tab = isStaff || _tab < 3 ? _tab : 0;
+    final tab = isStaff || _tab < 4 ? _tab : 0;
     return AppScaffold(
       extendBody: true,
       body: IndexedStack(
         index: tab,
         children: [
-          DocumentsTab(
-            key: _documents,
-            selection: _selection,
-            onBusy: (busy) {
-              if (mounted) setState(() => _scanning = busy);
-            },
-          ),
+          DocumentsTab(selection: _selection),
+          // Built only while open, so nothing is loaded until it is needed.
+          tab == 1 ? const IdPhotosTab() : const SizedBox(),
           const ProfileTab(),
           const SettingsTab(),
-          // Built only while open, so nothing is loaded until it is needed.
-          if (isStaff) tab == 3 ? const AdminTab() : const SizedBox(),
+          if (isStaff) tab == 4 ? const AdminTab() : const SizedBox(),
         ],
       ),
       bottomNavigationBar: SelectionTools(
         selection: _selection,
-        child: NavBar(
+        child: IslandNavBar(
           index: tab,
           onSelected: (i) => setState(() => _tab = i),
-          action: (icon: Icons.document_scanner, label: 'Scan', onTap: _scanning ? null : _scan),
           items: [
             (icon: Icons.description_outlined, selectedIcon: Icons.description, label: 'Documents'),
+            (icon: Icons.portrait_outlined, selectedIcon: Icons.portrait, label: 'ID photos'),
             (icon: Icons.account_circle_outlined, selectedIcon: Icons.account_circle, label: 'Profile'),
             (icon: Icons.settings_outlined, selectedIcon: Icons.settings, label: 'Settings'),
             if (isStaff)

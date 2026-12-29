@@ -103,6 +103,12 @@ void main() {
     await tester.pumpAndSettle();
   }
 
+  final plus = find.byTooltip('Scan');
+  Future<void> scan(WidgetTester tester) async {
+    await tester.tap(plus);
+    await tester.pumpAndSettle();
+  }
+
   bool limited(WidgetTester tester) => tester.widget<SwitchListTile>(find.byType(SwitchListTile)).value;
 
   testWidgets('the page limit needs Premium to turn off', (tester) async {
@@ -110,33 +116,29 @@ void main() {
     await tap(tester, 'Settings');
     expect(limited(tester), isTrue);
     expect(find.text('Change password'), findsNothing);
-    expect(find.text('Log out'), findsNothing);
     await tester.tap(find.byType(Switch));
     await tester.pumpAndSettle();
     expect(find.text('Premium feature'), findsOneWidget);
     await tap(tester, 'Not now');
     expect(limited(tester), isTrue);
     await tap(tester, 'Documents');
-    await tap(tester, 'Scan');
+    await scan(tester);
     expect(scanner.limits, [50]);
   });
 
-  testWidgets('one Scan button in the tab bar, for one page or many', (tester) async {
+  testWidgets('one scan button between the imports, for one page or many', (tester) async {
     await start(tester);
     expect(find.text('Single scan'), findsNothing);
     expect(find.text('Batch scan'), findsNothing);
-    final places = [for (final name in ['Documents', 'Scan', 'Profile', 'Settings']) tester.getCenter(find.text(name)).dx];
-    expect(places, orderedEquals([...places]..sort()));
+    double x(Finder what) => tester.getCenter(what).dx;
+    expect([x(find.text('Import photos')), x(plus), x(find.text('Import PDF'))], [lessThan(120), 180, greaterThan(240)]);
 
-    // It works from any tab, and shows the documents behind the scanner.
-    await tap(tester, 'Profile');
-    expect(find.text('Recent documents').hitTestable(), findsNothing);
     scanner.open = Completer();
-    await tester.tap(find.text('Scan'));
+    await tester.tap(plus);
     await tester.pump(const Duration(milliseconds: 500));
     expect(find.text('Working on your scan…').hitTestable(), findsOneWidget);
     // A second tap doesn't open a second scanner.
-    await tester.tap(find.text('Scan'), warnIfMissed: false);
+    await tester.tap(plus, warnIfMissed: false);
     await tester.pump(const Duration(milliseconds: 500));
     expect(scanner.limits, [50]);
 
@@ -144,7 +146,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Working on your scan…'), findsNothing);
     scanner.open = null;
-    await tap(tester, 'Scan');
+    await scan(tester);
     expect(scanner.limits, [50, 50]);
   });
 
@@ -167,7 +169,7 @@ void main() {
     expect(limited(tester), isFalse);
 
     await tap(tester, 'Documents');
-    await tap(tester, 'Scan');
+    await scan(tester);
     expect(scanner.limits, [1000]);
 
     // Turning it on again needs no warning.
@@ -199,13 +201,16 @@ void main() {
     );
     expect(free.limitsPages, isTrue);
 
-    await tap(tester, 'Settings');
+    // Logging out is under Profile.
+    await tap(tester, 'Profile');
     await tester.scrollUntilVisible(find.text('Log out'), 200, scrollable: find.byType(Scrollable).hitTestable().first);
     await tester.pumpAndSettle();
     await tap(tester, 'Log out');
     await tester.tap(find.widgetWithText(TextButton, 'Log out'));
     await tester.pumpAndSettle();
     expect(membership.user, isNull);
+    expect(find.text('Log in or sign up'), findsOneWidget);
+    expect(find.text('Log out'), findsNothing);
     expect((await SharedPreferences.getInstance()).getBool('scandoc.noPageLimit'), isNull);
   });
 

@@ -4,6 +4,7 @@ import 'dart:typed_data';
 import 'package:image/image.dart' as img;
 
 import 'image_ops.dart';
+import 'page_bend.dart';
 
 /// A straight line that was drawn or printed, in points from the top left.
 class Rule {
@@ -55,7 +56,7 @@ class InkPart {
 /// every spot is compared with the paper around it. Places are in points of the
 /// paper it goes on.
 class PageInk {
-  PageInk._(this._source, this._cos, this._sin, this._turn, this._scale, this.width, this.height)
+  PageInk._(this._source, this._cos, this._sin, this._turn, this._scale, this.width, this.height, this.bend, this.lean)
       : _w = max(1, (width * dots).round()),
         _h = max(1, (height * dots).round()) {
     _findPaper();
@@ -63,17 +64,27 @@ class PageInk {
   }
 
   /// Makes the page [width] points wide after [rotation], in degrees, and turns
-  /// it by [tilt] more, in radians, to make its lines straight.
-  factory PageInk(Pixels source, {required double width, required int rotation, required double tilt}) {
+  /// it by [tilt] more, in radians, to make its lines straight. [bend] is how the
+  /// lines were still curved after that, and [lean] those from top to bottom, for
+  /// which across and down are swapped. They make the page flat.
+  factory PageInk(
+    Pixels source, {
+    required double width,
+    required int rotation,
+    required double tilt,
+    PageBend? bend,
+    PageBend? lean,
+  }) {
     final sideways = rotation == 90 || rotation == 270;
     final across = sideways ? source.height : source.width, down = sideways ? source.width : source.height;
-    return PageInk._(source, cos(tilt), sin(tilt), rotation, across / width, width, down / across * width);
+    return PageInk._(source, cos(tilt), sin(tilt), rotation, across / width, width, down / across * width, bend, lean);
   }
 
   /// Spots per point: 180 per inch.
   static const dots = 2.5;
 
   final Pixels _source;
+  final PageBend? bend, lean;
   final double _cos, _sin, _scale;
   final int _turn;
 
@@ -90,8 +101,44 @@ class PageInk {
   /// How light the paper is in each block, for red, green and blue.
   late final List<Float32List> _paper = [for (var c = 0; c < 3; c++) Float32List(_across * _down)];
 
+  static const _patch = 16;
+  late final int _patches = _w ~/ _patch + 2;
+
+  /// How many spots away the source is from this page, at the corners of patches of
+  /// it. Between them it hardly changes.
+  Float32List? _patchesOf(PageBend? bend, {required bool sideways}) => bend == null
+      ? null
+      : Float32List.fromList([
+          for (var y = 0; y < _h ~/ _patch + 2; y++)
+            for (var x = 0; x < _patches; x++)
+              (sideways ? _away(bend, y * _patch / dots, x * _patch / dots) : _away(bend, x * _patch / dots, y * _patch / dots)) *
+                  dots,
+        ]);
+  late final Float32List? _bent = _patchesOf(bend, sideways: false), _leant = _patchesOf(lean, sideways: true);
+
+  static double _away(PageBend bend, double along, double at) {
+    // [bend] tells it for the curved page, and here it is for the flat one.
+    var away = bend.at(along, at);
+    for (var i = 0; i < 3; i++) {
+      away = bend.at(along, at + away);
+    }
+    return away;
+  }
+
+  double _patched(Float32List patches, double x, double y) {
+    final px = x < 0 ? 0.0 : x / _patch, py = y < 0 ? 0.0 : y / _patch;
+    final cx = min(px.toInt(), _patches - 2), cy = min(py.toInt(), patches.length ~/ _patches - 2);
+    final fx = px - cx, fy = py - cy, i = cy * _patches + cx;
+    return (patches[i] * (1 - fx) + patches[i + 1] * fx) * (1 - fy) +
+        (patches[i + _patches] * (1 - fx) + patches[i + _patches + 1] * fx) * fy;
+  }
+
   /// Where a place on this page is in the source, as a byte offset.
   int _from(double x, double y) {
+    final bent = _bent, leant = _leant;
+    final right = leant == null ? 0.0 : _patched(leant, x, y);
+    if (bent != null) y += _patched(bent, x, y);
+    x += right;
     // Turned back around the middle of the page.
     final dx = x - _w / 2, dy = y - _h / 2;
     final ux = (dx * _cos - dy * _sin + _w / 2) / dots * _scale, uy = (dx * _sin + dy * _cos + _h / 2) / dots * _scale;
@@ -116,7 +163,8 @@ class PageInk {
       _ => (x, y),
     };
     final dx = (ux - 0.5) * width, dy = (uy - 0.5) * height;
-    return Point(dx * _cos + dy * _sin + width / 2, dy * _cos - dx * _sin + height / 2);
+    final px = dx * _cos + dy * _sin + width / 2, py = dy * _cos - dx * _sin + height / 2;
+    return Point(px - (lean?.at(py, px) ?? 0), py - (bend?.at(px, py) ?? 0));
   }
 
   void _findPaper() {
@@ -178,18 +226,21 @@ class PageInk {
   }
 
   void _measure() {
-    final rgba = _source.rgba;
     for (var y = 0, o = 0; y < _h; y++) {
-      final row = (y ~/ _block) * _across;
       for (var x = 0; x < _w; x++, o++) {
-        final at = _from(x.toDouble(), y.toDouble()), block = row + x ~/ _block;
-        final r = rgba.getUint8(at) / _paper[0][block];
-        final g = rgba.getUint8(at + 1) / _paper[1][block];
-        final b = rgba.getUint8(at + 2) / _paper[2][block];
-        final least = r < g ? (r < b ? r : b) : (g < b ? g : b);
-        _dark[o] = least >= 1 ? 0 : (255 - least * 255).toInt();
+        _dark[o] = _darkAt(x, y);
       }
     }
+  }
+
+  int _darkAt(int x, int y) {
+    final rgba = _source.rgba;
+    final at = _from(x.toDouble(), y.toDouble()), block = (y ~/ _block) * _across + x ~/ _block;
+    final r = rgba.getUint8(at) / _paper[0][block];
+    final g = rgba.getUint8(at + 1) / _paper[1][block];
+    final b = rgba.getUint8(at + 2) / _paper[2][block];
+    final least = r < g ? (r < b ? r : b) : (g < b ? g : b);
+    return least >= 1 ? 0 : (255 - least * 255).toInt();
   }
 
   int _x(double points) => (points * dots).round().clamp(0, _w);
@@ -236,6 +287,29 @@ class PageInk {
     }
     // Blurred edges make it a little lower than it is.
     return (sum / count + 1) / dots - 0.15;
+  }
+
+  /// How suddenly the letters in [box] start and end when going down, up to 1.
+  /// Printed ones start and end at the same height. Null without letters.
+  (double, double)? edgesIn(Box box) {
+    final left = _x(box.left), right = _x(box.right), top = _y(box.top), bottom = _y(box.bottom);
+    if (bottom <= top) return null;
+    final rows = Int32List(bottom - top + 4);
+    var most = 0, starts = 0, ends = 0;
+    for (var y = top; y < bottom; y++) {
+      var count = 0;
+      for (var x = left, o = y * _w + left; x < right; x++, o++) {
+        if (_dark[o] >= _ink) count++;
+      }
+      rows[y - top + 2] = count;
+      most = max(most, count);
+    }
+    if (most == 0) return null;
+    for (var i = 2; i < rows.length; i++) {
+      starts = max(starts, rows[i] - rows[i - 2]);
+      ends = max(ends, rows[i - 2] - rows[i]);
+    }
+    return (starts / most, ends / most);
   }
 
   /// How wide the strokes of the letters are, in points.
@@ -384,7 +458,14 @@ class PageInk {
   }
 
   /// The color behind the letters in [box] as 0xRRGGBB, or null if it is paper.
-  int? shadeOf(Box box) {
+  int? shadeOf(Box box) => switch (groundIn(box)) {
+        final parts? when min(parts.$1, min(parts.$2, parts.$3)) <= 0.95 => onPaper(parts),
+        _ => null,
+      };
+
+  /// The color most of [box] has, with each part from 0 to 1. Null if it is too
+  /// small to tell.
+  (double, double, double)? groundIn(Box box) {
     final left = _x(box.left + 1.5), right = _x(box.right - 1.5), top = _y(box.top + 1.5), bottom = _y(box.bottom - 1.5);
     if (right - left < 6 || bottom - top < 6) return null;
     final parts = <double>[];
@@ -395,7 +476,7 @@ class PageInk {
       ]..sort();
       parts.add(values[values.length ~/ 2]);
     }
-    return parts.reduce(min) > 0.95 ? null : onPaper((parts[0], parts[1], parts[2]));
+    return (parts[0], parts[1], parts[2]);
   }
 
   /// White paper at a place, as if the light changed slowly over the page.
@@ -443,33 +524,11 @@ class PageInk {
         // Keeps it flat where there is nothing to go by.
         if (r > 0) m[r][r] += use.length * 0.002;
       }
-      final next = _solve(m);
+      final next = solve(m);
       if (next == null) break;
       fit = next;
     }
     return fit;
-  }
-
-  static Float64List? _solve(List<Float64List> m) {
-    final n = m.length;
-    for (var i = 0; i < n; i++) {
-      var best = i;
-      for (var r = i + 1; r < n; r++) {
-        if (m[r][i].abs() > m[best][i].abs()) best = r;
-      }
-      if (m[best][i].abs() < 1e-9) return null;
-      final row = m[i];
-      m[i] = m[best];
-      m[best] = row;
-      for (var r = 0; r < n; r++) {
-        if (r == i) continue;
-        final part = m[r][i] / m[i][i];
-        for (var c = i; c <= n; c++) {
-          m[r][c] -= part * m[i][c];
-        }
-      }
-    }
-    return Float64List.fromList([for (var i = 0; i < n; i++) m[i][n] / m[i][i]]);
   }
 
   // ------------------------------------------------------------- Lines drawn
@@ -478,15 +537,31 @@ class PageInk {
   late final List<Rule> across = _rules(true, 15);
   late final List<Rule> down = _rules(false, 13);
 
-  List<Rule> _rules(bool across, double least) {
+  List<Rule> _rules(bool across, double least) => [
+        for (final r in _runs(across, least))
+          // Thicker ones are bars, letters or parts of a picture.
+          if (r.mass / 215 / (r.end - r.start) case final thick when thick < 4 * dots && r.last - r.first < 5.5 * dots)
+            Rule(r.start / dots, r.end / dots, (r.first + r.last + 1) / 2 / dots, max(0.25, thick / dots), r.solid),
+      ];
+
+  /// Places on long drawn lines, which can be curved: how far along the page they
+  /// are, and how far across it.
+  List<List<Point<double>>> curves({required bool across}) => [
+        for (final r in _runs(across, across ? 80 : 60))
+          if (r.mass / 215 / (r.end - r.start) < 2.4 * dots && r.last - r.first < (r.end - r.start) * 0.12) r.trace(),
+      ];
+
+  List<_Run> _runs(bool across, double least) {
     final length = across ? _w : _h, count = across ? _h : _w, need = (least * dots).round();
+    // A curved line is made of short pieces.
+    final piece = min(need ~/ 2, (7.5 * dots).toInt());
     // Runs of dark spots that touch, on the same row or the next, are one line.
     final open = <_Run>[], done = <_Run>[];
     for (var at = 0; at < count; at++) {
       final found = <(int, int, int, int)>[];
       var start = -1, last = -1, sum = 0, drawn = 0;
       void end() {
-        if (start >= 0 && last - start >= need ~/ 2) found.add((start, last + 1, sum, drawn));
+        if (start >= 0 && last - start >= piece) found.add((start, last + 1, sum, drawn));
         start = -1;
         sum = 0;
         drawn = 0;
@@ -526,10 +601,7 @@ class PageInk {
     return [
       for (final r in done)
         // Letters that stand close look like a line with holes.
-        if (r.end - r.start >= need && r.solid > 0.95)
-          // Thicker ones are bars, letters or parts of a picture.
-          if (r.mass / 215 / (r.end - r.start) case final thick when thick < 4 * dots && r.last - r.first < 5.5 * dots)
-            Rule(r.start / dots, r.end / dots, (r.first + r.last + 1) / 2 / dots, max(0.25, thick / dots), r.solid),
+        if (r.end - r.start >= need && r.solid > 0.95) r,
     ];
   }
 
@@ -601,6 +673,34 @@ class PageInk {
     }
   }
 
+  /// Makes the color [box] is filled with as empty as paper, so that only what
+  /// is on it is left.
+  void fade(Box box) {
+    final left = _x(box.left), right = max(left, _x(box.right));
+    final ground = groundIn(box);
+    if (ground == null) return;
+    final (r, g, b) = ground;
+    for (var y = _y(box.top); y < _y(box.bottom); y++) {
+      for (var x = left, o = y * _w + left; x < right; x++, o++) {
+        final away = max((_part(0, x, y) - r).abs(), max((_part(1, x, y) - g).abs(), (_part(2, x, y) - b).abs()));
+        _dark[o] = away < 0.2 ? 0 : (away * 255).toInt();
+        _taken[o] = away < 0.2 ? 2 : 0;
+      }
+    }
+  }
+
+  /// Puts letters back that were taken away, as a piece of [part].
+  void give(Box box, InkPart part) {
+    final left = _x(box.left), right = max(left, _x(box.right));
+    for (var y = _y(box.top); y < _y(box.bottom); y++) {
+      for (var x = left, o = y * _w + left; x < right; x++, o++) {
+        if (_taken[o] == 1) _taken[o] = 0;
+        final cell = (y ~/ _step) * _cellsAcross + x ~/ _step;
+        if (_owner[cell] == 0) _owner[cell] = part.ids.first;
+      }
+    }
+  }
+
   // ---------------------------------------------------------------- Pictures
 
   static const _step = 5;
@@ -626,8 +726,20 @@ class PageInk {
   /// Leaves out a part from [leftovers]. With [paper], what is there can still be
   /// a [faint] one.
   void drop(InkPart part, {required bool paper}) {
-    for (var i = 0; i < _owner.length; i++) {
+    for (final i in _cellsOf(part)) {
       if (part.ids.contains(_owner[i])) _owner[i] = paper ? 0 : -1;
+    }
+  }
+
+  /// The squares in the box of a part, which is much faster than all of them.
+  Iterable<int> _cellsOf(InkPart part) sync* {
+    const size = _step / dots;
+    final left = (part.box.left / size).floor(), right = min(_cellsAcross, (part.box.right / size).ceil());
+    final bottom = min(_cellsDown, (part.box.bottom / size).ceil());
+    for (var y = (part.box.top / size).floor(); y < bottom; y++) {
+      for (var x = left; x < right; x++) {
+        yield y * _cellsAcross + x;
+      }
     }
   }
 
@@ -687,7 +799,7 @@ class PageInk {
   bool _sharp(InkPart part, Float32List level) {
     final id = part.ids.single;
     var sum = 0.0, count = 0;
-    for (var i = 0; i < _owner.length; i++) {
+    for (final i in _cellsOf(part)) {
       if (_owner[i] != id || level[i] < 0) continue;
       final x = i % _cellsAcross;
       // Two squares away, because an edge can be in the middle of one.
@@ -765,8 +877,8 @@ class PageInk {
   }
 
   /// A JPEG of [part], without the letters over it and the parts beside it.
-  /// Large ones get fewer dots.
-  Uint8List cut(InkPart part) {
+  /// Large ones get fewer dots. [ground] is the color it is on, if not paper.
+  Uint8List cut(InkPart part, {(double, double, double)? ground}) {
     final box = part.box, large = areaOf(box) > width * height * 0.3;
     // Up to about 220 dots per inch, which is what Word keeps too.
     final more = large ? 0.8 : 1.2;
@@ -789,12 +901,14 @@ class PageInk {
       final sy = min(_h - 1, (box.top * dots + (y + 0.5) / more).toInt());
       for (var x = 0; x < w; x++, o++) {
         final sx = min(_w - 1, (box.left * dots + (x + 0.5) / more).toInt());
-        red[o] = green[o] = blue[o] = 1;
-        if (!mine(sx, sy)) continue;
+        red[o] = ground?.$1 ?? 1;
+        green[o] = ground?.$2 ?? 1;
+        blue[o] = ground?.$3 ?? 1;
+        if (!mine(sx, sy) || ground != null && _taken[sy * _w + sx] == 2) continue;
         var letter = false;
         for (var ny = max(0, sy - 1); ny <= min(_h - 1, sy + 1) && !letter; ny++) {
           for (var nx = max(0, sx - 1); nx <= min(_w - 1, sx + 1); nx++) {
-            if (_taken[ny * _w + nx] != 0) letter = true;
+            if (_taken[ny * _w + nx] case final t when t == 1 || t == 2 && ground == null) letter = true;
           }
         }
         if (letter) {
@@ -854,10 +968,33 @@ class PageInk {
   /// Paper is white, without its spots.
   static double _clean(double part) => part > 0.965 ? 1 : part;
 
+  static double _reach(Rule r) => r.thickness / 2 + 1.2;
+
+  /// Puts the strokes between [left] and [right] back that were taken away with
+  /// the line they cross. With [all], it was no line, but a stroke itself.
+  void mend(Rule r, double left, double right, {bool all = false}) {
+    final top = _y(r.at - _reach(r)), middle = _y(r.at), bottom = _y(r.at + _reach(r));
+    // How dark the line itself is on each row, with its blurred edges.
+    final usual = [
+      for (var y = top; y < bottom; y++)
+        ([for (var x = _x(r.start); x < _x(r.end); x += 3) _darkAt(x, y), 0]..sort()),
+    ].map((row) => row[row.length ~/ 2]).toList();
+    for (var x = _x(left); x < _x(right); x++) {
+      final above = top > 0 && _dark[(top - 1) * _w + x] >= _ink, below = bottom < _h && _dark[bottom * _w + x] >= _ink;
+      final from = all || above ? top : below ? middle : bottom, to = all || below ? bottom : middle;
+      for (var y = top; y < bottom; y++) {
+        final dark = _darkAt(x, y);
+        if ((y < from || y >= to) && dark < usual[y - top] + 60) continue;
+        _dark[y * _w + x] = dark;
+        _taken[y * _w + x] = 0;
+      }
+    }
+  }
+
   /// Takes drawn lines away, so that only letters and pictures are left.
   void erase(Iterable<Rule> rules, {required bool across}) {
     for (final r in rules) {
-      final reach = r.thickness / 2 + 1.2;
+      final reach = _reach(r);
       final (left, right) = across ? (r.start - 1, r.end + 1) : (r.at - reach, r.at + reach);
       final (top, bottom) = across ? (r.at - reach, r.at + reach) : (r.start - 1, r.end + 1);
       for (var y = _y(top); y < _y(bottom); y++) {
@@ -871,10 +1008,29 @@ class PageInk {
 }
 
 class _Run {
-  _Run(this.start, this.end, this.first, this.mass, this.solid) : last = first;
+  _Run(this.start, this.end, this.first, this.mass, this.solid)
+      : last = first,
+        _pieces = [(start, end, first)];
 
   int start, end, first, last, mass;
   double solid;
+  final List<(int, int, int)> _pieces;
+
+  /// The middle of the line, every 12 points.
+  List<Point<double>> trace() {
+    const step = 30;
+    final sum = <int, (int, int)>{};
+    for (final (from, to, at) in _pieces) {
+      for (var i = (from / step).ceil(); i * step < to; i++) {
+        final (all, count) = sum[i] ?? (0, 0);
+        sum[i] = (all + at, count + 1);
+      }
+    }
+    return [
+      for (final i in sum.keys.toList()..sort())
+        Point(i * step / PageInk.dots, (sum[i]!.$1 / sum[i]!.$2 + 0.5) / PageInk.dots),
+    ];
+  }
 
   void add(int from, int to, int at, int more, double part) {
     solid = max(solid, part);
@@ -882,6 +1038,7 @@ class _Run {
     end = max(end, to);
     last = at;
     mass += more;
+    _pieces.add((from, to, at));
   }
 
   void join(_Run other) {
@@ -890,6 +1047,7 @@ class _Run {
     first = min(first, other.first);
     last = max(last, other.last);
     mass += other.mass;
+    _pieces.addAll(other._pieces);
     solid = max(solid, other.solid);
   }
 }

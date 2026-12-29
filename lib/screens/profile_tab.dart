@@ -17,7 +17,7 @@ import '../widgets/phone_field.dart';
 import '../widgets/voucher.dart';
 import 'auth_screen.dart';
 
-/// Who someone is, and their Premium. The rest is under Settings.
+/// Who someone is, their Premium, and logging out. The rest is under Settings.
 class ProfileTab extends StatefulWidget {
   const ProfileTab({super.key});
 
@@ -89,6 +89,21 @@ class _ProfileTabState extends State<ProfileTab> {
     } finally {
       if (mounted) setState(() => _cancelling = false);
     }
+  }
+
+  Future<void> _signOut() async {
+    final membership = context.read<MembershipStore>();
+    final premium = membership.isPremium && !freeForAll;
+    final ok = await confirm(
+      context,
+      title: 'Log out?',
+      body: premium
+          ? 'Your documents stay on this device. Premium features stay locked until you log in again.'
+          : 'Your documents stay on this device.',
+      action: 'Log out',
+      destructive: true,
+    );
+    if (ok) await membership.signOut();
   }
 
   @override
@@ -268,6 +283,14 @@ class _ProfileTabState extends State<ProfileTab> {
                       ],
               ),
             ),
+          ),
+        ],
+        if (user != null) ...[
+          const SizedBox(height: 24),
+          OutlinedButton.icon(
+            onPressed: _signOut,
+            icon: const Icon(Icons.logout),
+            label: const Text('Log out'),
           ),
         ],
       ],

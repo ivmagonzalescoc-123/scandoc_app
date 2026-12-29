@@ -10,7 +10,7 @@ int _twips(double points) => (points * 20).round();
 /// and columns.
 class _WordWriter {
   _WordWriter(this.files, this.doc, this.rootPath, this.pictures, this.layouts) {
-    final fonts = [for (final p in doc.pages) ?layouts[p.id]?.font];
+    final fonts = [for (final p in doc.pages) if (layouts[p.id] case final layout? when !layout.isPicture) layout.font];
     font = fonts.isEmpty ? DocumentFont.arial : (fonts..sort((a, b) => _count(fonts, b) - _count(fonts, a))).first;
   }
 
@@ -41,10 +41,11 @@ class _WordWriter {
     for (final (i, page) in pages.indexed) {
       final last = i == pages.length - 1;
       final lines = readPageText(rootPath, page) ?? const <PageTextLine>[];
-      if (layouts[page.id] case final layout?) {
-        _addLayout(layout, last);
-      } else if (lines.isEmpty) {
+      final layout = layouts[page.id];
+      if (layout == null ? lines.isEmpty : layout.isPicture) {
         _addPicture(page, last);
+      } else if (layout != null) {
+        _addLayout(layout, last);
       } else {
         _addPlain(page, lines, last);
       }
@@ -113,12 +114,12 @@ class _WordWriter {
     }
     for (final p in layout.pictures) {
       final b = p.box;
-      final drawing = _drawingOf(p.jpeg, b.left, b.top, b.right - b.left, b.bottom - b.top);
+      final drawing = _drawingOf(p.jpeg, b.left, b.top, b.right - b.left, b.bottom - b.top, front: p.front);
       if (p.faint) names.add(_images.last);
       (p.faint ? marks : anchors).write(drawing);
     }
-    for (final b in layout.lines) {
-      anchors.write(_drawingOf(_plain(0), b.left, b.top, b.right - b.left, max(0.4, b.bottom - b.top)));
+    for (final (box: b, :color) in layout.lines) {
+      anchors.write(_drawingOf(_plain(color ?? 0), b.left, b.top, b.right - b.left, max(0.4, b.bottom - b.top)));
     }
     final header = marks.isEmpty ? '' : _header('$marks', names);
     for (final (i, (parts, columns)) in bands.indexed) {
@@ -161,10 +162,10 @@ class _WordWriter {
         img.Image(width: 8, height: 8)..clear(img.ColorRgb8(color >> 16, color >> 8 & 255, color & 255)),
       );
 
-  String _drawingOf(Uint8List jpeg, double x, double y, double width, double height) {
+  String _drawingOf(Uint8List jpeg, double x, double y, double width, double height, {bool front = false}) {
     final name = 'picture${_images.length + 1}';
     files.add(ArchiveFile.noCompress('word/media/$name.jpg', jpeg.length, jpeg));
-    return _anchor(name, x, y, width, height);
+    return _anchor(name, x, y, width, height, front: front);
   }
 
   /// Watermarks go in the header, like Word's own, so nobody moves them while
@@ -254,9 +255,10 @@ class _WordWriter {
   static int _eighths(double points) => (points * 8).round().clamp(2, 48);
 
   String _paragraph(ScanParagraph p, DocumentFont font, {String lead = '', double after = 0}) {
-    String rule(String side, ({double away, double thickness})? r) => r == null
+    String rule(String side, ({double away, double thickness, int? color})? r) => r == null
         ? ''
-        : '<w:$side w:val="single" w:sz="${_eighths(r.thickness)}" w:space="${r.away.round().clamp(0, 31)}" w:color="auto"/>';
+        : '<w:$side w:val="single" w:sz="${_eighths(r.thickness)}" w:space="${r.away.round().clamp(0, 31)}" '
+            'w:color="${_lineColor(r.color)}"/>';
     final rules = rule('top', p.ruleAbove) + rule('bottom', p.ruleBelow);
     final tabs = [
       for (final t in p.tabs)
@@ -286,6 +288,8 @@ class _WordWriter {
     ].join()}</w:r>';
   }
 
+  static String _lineColor(int? color) => color == null ? 'auto' : _hex(color);
+
   static String _hex(int color) => color.toRadixString(16).padLeft(6, '0').toUpperCase();
 
   // ------------------------------------------------------------------ Tables
@@ -310,7 +314,7 @@ class _WordWriter {
         final starts = cell.row == r;
         String side(String name, double thick) => thick == 0
             ? '<w:$name w:val="nil"/>'
-            : '<w:$name w:val="single" w:sz="${_eighths(thick)}" w:space="0" w:color="auto"/>';
+            : '<w:$name w:val="single" w:sz="${_eighths(thick)}" w:space="0" w:color="${_lineColor(table.color)}"/>';
         out.write('<w:tc><w:tcPr><w:tcW w:w="${wide(cell.column, cell.columns)}" w:type="dxa"/>'
             '${cell.columns > 1 ? '<w:gridSpan w:val="${cell.columns}"/>' : ''}'
             '${cell.rows > 1 ? '<w:vMerge${starts ? ' w:val="restart"' : ''}/>' : ''}'
@@ -335,12 +339,12 @@ class _WordWriter {
 
   // ---------------------------------------------------------------- Pictures
 
-  /// A picture at a place on the page, behind the text.
-  String _anchor(String name, double x, double y, double width, double height) {
+  /// A picture at a place on the page, behind the text or in [front] of it.
+  String _anchor(String name, double x, double y, double width, double height, {bool front = false}) {
     _images.add(name);
     final id = _images.length;
     return '<w:r><w:drawing><wp:anchor distT="0" distB="0" distL="0" distR="0" simplePos="0" relativeHeight="${251658240 + id * 1024}" '
-        'behindDoc="1" locked="0" layoutInCell="1" allowOverlap="1"><wp:simplePos x="0" y="0"/>'
+        'behindDoc="${front ? 0 : 1}" locked="0" layoutInCell="1" allowOverlap="1"><wp:simplePos x="0" y="0"/>'
         '<wp:positionH relativeFrom="page"><wp:posOffset>${_emu(x)}</wp:posOffset></wp:positionH>'
         '<wp:positionV relativeFrom="page"><wp:posOffset>${_emu(y)}</wp:posOffset></wp:positionV>'
         '<wp:extent cx="${_emu(width)}" cy="${_emu(height)}"/><wp:wrapNone/><wp:docPr id="$id" name="Picture $id"/>'

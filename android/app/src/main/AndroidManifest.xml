@@ -1,11 +1,24 @@
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
-    <!-- Do not declare the CAMERA permission. The scanner runs in Google Play
-         services, or in the phone's camera app as a fallback, and both use their
-         own permission. Declaring it here without asking the user for it makes
-         Android block the fallback with a SecurityException. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+    <!-- Only the camera for ID photos needs this (FaceCamera). Google's scanner
+         runs in Google Play services, with their permission. Because it is
+         declared here, Android blocks the phone's own camera app while people
+         haven't allowed it. The scanner opens that app on phones without
+         Google's, so MainActivity asks for the permission first. -->
+    <uses-permission android:name="android.permission.CAMERA"/>
+    <!-- Phones without a camera can still import photos and PDFs. -->
+    <uses-feature android:name="android.hardware.camera" android:required="false"/>
+    <uses-feature android:name="android.hardware.camera.autofocus" android:required="false"/>
+    <uses-feature android:name="android.hardware.camera.any" android:required="false" tools:replace="android:required"/>
+    <!-- The camera package asks for this to record videos, which ScanDoc doesn't. -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO" tools:node="remove"/>
     <uses-permission android:name="android.permission.INTERNET"/>
     <!-- Saving pictures to the gallery on Android 10 and older. -->
-    <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="29"/>
+    <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="29"
+        tools:replace="android:maxSdkVersion"/>
+    <!-- The camera package brings this in too. ScanDoc only gets the files that
+         people choose, in Android's own window. -->
+    <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" tools:node="remove"/>
     <!-- No backups: scans, signatures and the account stay on this phone, and
          can't be copied off it or put back changed over USB. -->
     <application

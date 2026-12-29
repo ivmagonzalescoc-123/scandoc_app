@@ -28,7 +28,8 @@ To unlock everything for everyone while testing, run with `--dart-define=FREE_FO
 | Lock a document with a password, also for its PDFs | ✓ | ✓ |
 | Your own watermark and page numbers | ✓ | ✓ |
 | Translate the text of a document | one document per ad watched | ✓ |
-| ID photos, several on one sheet to print | | ✓ |
+| ID photos with a camera that checks the face, in your own clothes or a digital suit, as JPG, PNG, PDF or a sheet to print | | ✓ |
+| Attach images to a page: from the gallery, ID photos or scanned ID cards | | ✓ |
 | Save and share as Word (text to edit, laid out like the scan) or PowerPoint (a picture per slide) | | ✓ |
 | Export one PDF without the ScanDoc watermark by watching an ad, no account needed | ✓ | not needed |
 | Brightness, contrast and sharpness; one page or all | | ✓ |
@@ -42,8 +43,9 @@ To unlock everything for everyone while testing, run with `--dart-define=FREE_FO
 - Ads: [`google_mobile_ads`](https://pub.dev/packages/google_mobile_ads) (AdMob), for the ads people choose to watch and the one while the
   app opens. See [Ads](#ads).
 - Scanning: [`cunning_document_scanner`](https://pub.dev/packages/cunning_document_scanner), which uses ML Kit on
-  Android and VisionKit on iOS. On Android the app must not declare the CAMERA
-  permission (see `AndroidManifest.xml`); on iOS the plugin asks for it.
+  Android and VisionKit on iOS. Google's scanner has the camera permission itself. On phones without it, the package opens
+  the phone's camera app, which Android refuses while ScanDoc declares CAMERA and nobody allowed it. So `MainActivity.kt` asks first,
+  only there (`startActivityForResult`).
 - PDFs: built on the device with [`pdf`](https://pub.dev/packages/pdf), on a background isolate. PDF, Word and PowerPoint files are
   written to the disk page by page, so only one page is in memory. A PDF of 160 pages (203 MB) needed 86 MB of memory this way,
   and 1,053 MB before.
@@ -57,8 +59,10 @@ To unlock everything for everyone while testing, run with `--dart-define=FREE_FO
   downloaded once (about 30 MB). [Google's rules](https://developers.google.com/ml-kit/language/translation/translation-terms) ask for
   its badge, the words "Translate with Google" and a disclaimer, so leave them in. A description in an app store must also say
   that Google Translate is used.
-- ID photos: [`google_mlkit_selfie_segmentation`](https://pub.dev/packages/google_mlkit_selfie_segmentation) finds the person, on the device,
-  to give the photo a plain background. The phone's own camera app takes the picture, so no camera permission is needed.
+- ID photos: two small models in `assets/models` find the person, and their hair, skin and clothes.
+  [ONNX Runtime](https://onnxruntime.ai) (MIT) runs them on the device, on Android only (`runModel` in `MainActivity.kt`).
+  [`google_mlkit_face_detection`](https://pub.dev/packages/google_mlkit_face_detection) finds the face, and
+  [`camera`](https://pub.dev/packages/camera) shows the live camera. See "ID photos".
 - Saving: on Android, `MainActivity.kt` copies the finished file to the chosen folder. `file_picker` would need the whole file
   in memory, and can end the app with a long PDF. Several PDFs at once go to Downloads > ScanDoc without asking: Android would need a
   window for each file, and doesn't let an app have the Downloads folder as a whole. That needs no permission since Android 10; older
@@ -78,7 +82,7 @@ To unlock everything for everyone while testing, run with `--dart-define=FREE_FO
   (`Storage.saveDocuments`), so documents and their lists must never be changed in place. Pictures are opened by the phone itself
   (`openImage` in `storage.dart`), not with Dart, no larger than needed, and never over 16 megapixels: Flutter squeezes a picture that is
   too large for the phone's graphics. The loops in `image_ops.dart` avoid `clamp`, `round` and `min`, which are slow for millions of pixels.
-- There is one **Scan** button, in the tab bar. The scanner lets people add pages or stop after one, so nobody has to choose before.
+- There is one scan button, the round **+** on the home page between the two imports. The scanner lets people add pages or stop after one, so nobody has to choose before.
   **Scan more**, on the page that opens after a scan, puts further scans at the end of the same document. It is free, like
   everything under Add pages.
 - A scan returns at most 50 pages (`maxBatchPages` in `scanner.dart`). This is an app setting, not a scanner limit.
@@ -134,27 +138,90 @@ Lock, Watermark and page numbers, and Filter. The three dots of a document open 
 
 ## From a scan to Word
 
-A Word file has the text to edit, and looks like the scan. No AI and no internet is needed: the phone measures the page. `exporter.dart`
+In a Word file the printed text can be edited, and everything else keeps its look: handwriting, signatures, logos, watermarks, lines and
+colors. It needs no internet and no AI service: Google's text recognition on the phone reads the words, and ScanDoc measures the page. `exporter.dart`
 gives `readScan` (`scan_reader.dart`) the recognized words with their places, and the picture with 2200 dots on its longest side, on an
 isolate. The result is a `ScanLayout`, which `word_writer.dart` writes.
 
 1. **Ink** (`page_ink.dart`): the page is made upright, straight and even in light. It finds how dark every spot is compared with the paper,
-   the lines that were drawn, and the color of the paper. A shadow is not a color, because it changes slowly.
+   the lines that were drawn, and the color of the paper. A shadow is not a color, because it changes slowly. A photo of paper is
+   hardly ever flat, so it is **made flat** too (`page_bend.dart`): every line of text and every drawn line was straight on the paper, and how
+   they bend on the photo tells how the paper did. First roughly, by where the words are, and then by their letters.
 2. **Words** (`scan_words.dart`): what the letters look like. The font is the one of four (Times New Roman, Arial, Calibri, Courier New,
    `font_widths.dart`) whose letters are as wide as those on the page. Their width gives the size, their strokes tell bold and italic.
-3. **Parts** (`scan_reader.dart`, `scan_paragraphs.dart`): lines that touch are a table, other lines are for writing on or under words. Text
+3. **Handwriting** (`handwriting.dart`): text recognition also guesses at what was written by hand. Those words are found and left out of the
+   text, so they stay a picture. Letters of a printer all start and end at the same height, and are as wide as in a font. Other signs are how sure
+   text recognition was of a word compared with the rest of the page, ink beside it that wasn't read, a line to fill in, and the color of the
+   pen. Whole lines are decided at once. In doubt a word is printed. A page with only handwriting becomes one picture.
+4. **Parts** (`scan_reader.dart`, `scan_paragraphs.dart`): lines that touch are a table, other lines are for writing on or under words. Text
    beside other text becomes columns. The rest becomes paragraphs, with their sides, tabs, lists and room, which end their lines at the
    same words.
-4. **Pictures**: what is left is a logo, stamp, signature, photo or colored bar. Each is cut out as its own picture, behind the text, with
-   the letters over it filled up. Something faint is a watermark, and goes in Word's header, so it stays in its place while typing.
+5. **Pictures**: what is left is a logo, stamp, signature, handwriting, shape, photo or colored bar. Each is cut out as its own picture, behind
+   the text, with the letters over it filled up. In a colored cell of a table it is in front, or the color would hide it. Something faint is a
+   watermark, and goes in Word's header, so it stays in its place while typing. Lines and tables are real ones, in their own color.
 
-- It can't tell more than the page shows: handwriting stays a picture, a watermark made of words too, and other fonts get the nearest of the
-  four. When a page can't be read this way, its text goes in as plain paragraphs, and a page without text as a picture.
-- Text that was read by version 0.6 or older has no places of words, so it is read again for the first Word file.
+- It can't tell more than the page shows: a watermark made of words stays a picture, and other fonts get the nearest of the four. When a page can't be read this way, its text goes in as plain paragraphs, and a page without text as a picture.
+- Text that was read by version 0.8 or older doesn't say how sure it was, so it is read again for the first Word file.
 - Measured in Word, so change them with care: extra distance between lines goes below them, less is taken from above. Word squeezes the
   spaces of justified text by up to a quarter to fit one more word. The height of a table row is without the line above it.
 - It was made with 11 drawn pages that were printed, tilted, blurred, shaded or made black and white, and compared in Word: every word was
   there, on the right page, and mostly within 1 point (a third of a millimeter) of its place.
+- **Curved paper** was why version 0.9.0 left printed text and lines in the background picture: letters that don't stand at the same height
+  looked written by hand. On 14 drawn pages, made to look like phone photos in four ways (56 in all), the printed words that got lost were:
+  flat 1.9 -> 1.5%, a little curved 11.5 -> 1.1%, curved 49.3 -> 1.4%, very curved 78.3 -> 2.6%. 92.6% of the handwriting stayed a picture. A
+  page takes about twice as long to read. It was measured with Windows' text recognition, not with the phone's.
+- Handwriting was measured on 14 more drawn pages, with fonts that look handwritten and Windows' text recognition, which doesn't say how sure it
+  is. On clear pages all of about 2,200 printed words stayed text, and all of about 230 written ones stayed pictures. On a blurry page 5 of 12
+  written words were typed, and on a very blurry one 41 of 270 printed words became pictures. On 5 old public forms, with stains and
+  typewriter letters, text and pictures are mixed up. Real handwriting and the phone's own text recognition couldn't be measured on the PC.
+
+## ID photos
+
+Someone takes a selfie, and it becomes an ID photo. Everything happens on the phone.
+
+1. **Photo** (`face_camera.dart`, `face_camera_screen.dart`): a live camera with the shape of a person to fit in. It looks for the face some
+   times a second, says one thing to do ("Come closer", "More light"), and takes the photo after 1.2 seconds without anything wrong. The
+   button always works too. This is the only place that asks for the camera. If the camera doesn't open, there is still the phone's own
+   camera app (`takePhoto`) and the gallery.
+2. **Check** (`face.dart`, `face_check_screen.dart`): one face, enough light from the front, looking straight, eyes open, close and sharp. The
+   lightest parts of a face tell how much light there is, because that works for any skin. People can go on when something is wrong.
+3. **Cutting out** (`matte.dart`, `cut_out.dart`): the model MODNet looks at a copy with a short side of 512 pixels, and says how see-through every
+   place is, also between hairs. On an isolate, the photo itself makes those edges sharp again, loose spots go away, and the color of the
+   wall is taken out of the hair. Google's own tool, which was used before, only sees 256 by 256 pixels and was messy at the shoulders.
+4. **Clothes** (`attire.dart`): the eyes and the chin tell the size, the place and how far the head leans, and the clothes are measured in heads.
+   A second model tells hair, skin and clothes apart. `keepHead` takes away what was worn, also the shoulders: only skin and hair stay, and the
+   neck goes on below the jaw. It also measures the neck and the shoulders, and `fitFor` makes the clothes as wide as those. On the photo,
+   what is touched below the chin is the clothes: drag to move them, pinch to resize them. "Shoulders" makes only those wider.
+   Someone chooses between their own clothes, where only the background changes, and a digital suit.
+5. **By hand** (`hand_cut.dart`, `cut_out_screen.dart`): brushes that erase, bring back and smooth edges, with a size, a soft edge and an opacity.
+   They change a mask, and the colors below it stay, so everything can be brought back. For Undo only the part of the mask below a line is
+   kept. With a suit it corrects the head, and else the whole person.
+6. **Name tag**: a white card with a signature over a printed name, or empty to write on by hand.
+7. **Saving**: one photo as JPG, PNG or PDF, to the gallery, a folder or another app. The files know their real size (300 dots per inch for
+   2 × 2), and the page of the PDF is as large as the photo. "Print sheet" makes a document with many of them.
+
+`paintIdPhoto` draws the photo on the screen, on the sheet and in the file, so they are the same.
+
+**No background** ("None" in the app, `seeThrough` in the code) leaves nothing behind the person. Gray and white squares show that. Only a PNG can keep it, also when it is
+attached to a page; a JPG, a PDF and a printed sheet get a white background.
+
+**Every photo stays** in the tab "ID photos" (`id_photos_tab.dart`, `id_photo_view_screen.dart`), from the moment it was taken, without saving it.
+`IdPhotoStore` gives each a folder in `id_photos`: `photo.jpg` as it was taken, `person.png` and `bare.png` (the head alone) as they were cut out,
+the same with `_first` when they were corrected by hand, `photo.json` with all choices, and the finished photo. So opening one again doesn't
+need the models. The large pictures are written while someone is still choosing, and the rest when they leave. Each photo probably takes about 4 MB, which wasn't measured yet.
+Deleting can be undone; the folder really goes away the next time the tab is loaded after ScanDoc started again. Making and changing photos is
+Premium, but looking at finished ones, saving and deleting them is not. Photos from before version 0.11 can be saved again, but not changed.
+
+"Attach an image" (`attach_image.dart`, `attachments.dart`) puts one of the newest 20 on a page, or a scanned ID card, or a picture from the gallery.
+It needs Premium, also in a document where an ad was watched to draw and sign.
+Cards are cut out of the pages of the ID card scanner (`ScanDocument.isCard`), each side by itself; those with a password stay out. ID photos and
+cards get their real size on A4. An image is a `Mark` that has the small JPEG itself, or a PNG if it is see-through, like a logo.
+
+The models are free to use, also in a paid app (Apache 2.0, see `assets/models/NOTICE.txt`). `design/models` has the scripts that made them small, 26 -> 6.7 MB and
+16 -> 4.3 MB. ONNX Runtime stays at 1.22.0, because 1.32.0 makes the APK 13 MB larger. While a model looks, it needs about 150 MB of memory.
+
+The clothes are drawn by code, without photos of others: `python design/attire/make.py assets/attire` makes them all again (about 10 minutes, needs
+NumPy, OpenCV and Pillow). `SMOOTH=1` makes quick drafts, and a name behind it only that one.
 
 ## Folders and the trash
 
@@ -193,9 +260,10 @@ from the page images. The user is told when this happens.
 
 - **The clip** on the home page (`home_clip.dart`) is an animated WebP with a see-through background: a sheet of paper is scanned, gets
   more pages, and becomes the icon. It is a 3D scene (`design/home-clip/scene.html`, with three.js) without people or a phone.
-  The words in it are written by the app, so they are sharp and can be changed. It plays three times, only while it is in view and
-  nobody scrolls, and is decoded in the background. On phones that are too slow for it, and for people who turned animations off, it is a
-  picture. After changing the scene, draw it with `node design/home-clip/render.mjs path/to/chrome some/empty/folder` (about 2 minutes, 130 MB)
+  The words in it are written by the app, so they are sharp and can be changed. It loops for as long as it is in view and nobody scrolls.
+  Up to 8 pictures are decoded ahead of time in the background. One that is late is waited for: the clip never jumps back to its start halfway,
+  as it did up to version 0.9.0. A phone that needs more than 20 ms for a large picture gets the small file, and one that needs more than 45 ms
+  for a small one shows a picture, like for people who turned animations off. After changing the scene, draw it with `node design/home-clip/render.mjs path/to/chrome some/empty/folder` (about 2 minutes, 130 MB)
   and convert it with `python design/convert_clip.py some/empty/folder assets/home` (needs NumPy and Pillow). The times of the words in
   `home_clip.dart` are the times in the scene.
 - **The opening** (`opening_screen.dart`) is the page of the icon, with the scan line running down it while ScanDoc loads. Before
@@ -292,8 +360,9 @@ news. Premium and staff never see an ad. The code is in `lib/services/ads.dart`.
 
 - **The opening ad** is an "App open" ad in AdMob, the others are "Rewarded" ads. Google draws "Continue to app" itself, and
   [wants the ad over the loading screen](https://support.google.com/admob/answer/9341964?hl=en), not over an app that is already in use. So
-  ScanDoc waits at most 4 seconds for it, and opens without one after that, and also without internet. It isn't shown before the
+  ScanDoc waits at most 6 seconds for it, and opens without one after that, and also without internet. It isn't shown before the
   introduction, or before someone has agreed to the terms. The phone uses the switch it heard of last, so a change starts the time after.
+  It only shows when ScanDoc starts, not when someone comes back to it. Staff can see a test ad with "Try it now".
 - **The watermark comes back after one export** (`countExport` in `document_actions.dart`): one PDF that was saved or shared, or one time
   that the print window opened. Cancelling doesn't use it up. Copies, cut pages and merged documents start with a watermark.
 
@@ -365,11 +434,17 @@ lib/
     marks.dart, ink.dart       Drawings and text on a page, and the lines of a signature
     page_changes.dart          What is different between a page and its original
     translator.dart            Translating, and the languages to download
-    id_photo.dart              Background and sheet of ID photos
+    id_photo.dart              ID photos: sizes, name tag, files, and the sheet to print
+    face_camera.dart           The live camera that looks for a face
+    face.dart                  Finds a face, says what to do better, and checks if a photo is good enough
+    attachments.dart           Pictures to put on a page: ID photos, scanned ID cards, or from the gallery
+    cut_out.dart               Takes away the background and the old clothes
+    attire.dart                The clothes
     office_builder.dart        PowerPoint writer, and what it shares with Word
     word_writer.dart           Word writer
     scan_reader.dart           How a scanned page was laid out: tables, columns, pictures
     scan_words.dart, scan_paragraphs.dart  Its words and their looks, and its paragraphs
+    handwriting.dart           Which words were written by hand, to keep them as pictures
     page_ink.dart              What is drawn on a page, without its shadows
     scan_layout.dart, font_widths.dart  The layout itself, and the letter widths of four fonts
     exporter.dart              Save / share PDFs, Word, PowerPoint, pictures and ZIP files, and print
@@ -381,11 +456,12 @@ lib/
   state/
     documents_store.dart       Scan, append, cut, merge, remove, rotate, reorder (saved to disk), lock and open, folders, trash
     membership_store.dart      Account session, offline cache, premium gating
+    id_photo_store.dart        The ID photos that stay in ScanDoc, with everything to change them later
     news_store.dart            Prices, notifications, memos, promotion pictures, new versions, and which ads are on
-  screens/                     Introduction, documents, document editor, inbox, profile, settings, password, login, upgrade
+  screens/                     Introduction, documents, ID photos, document editor, inbox, profile, settings, password, login, upgrade
   screens/admin/               Users, subscriptions, vouchers, activity, announcements, ads and revenue, for staff
   widgets/                     Glass surfaces and tab bar, actions for one and for several documents, paper preview
-design/                        What the clip on the home page is made from; not part of the app
+design/                        What the clip on the home page and the clothes are made from; not part of the app
 ```
 
 ## Before release

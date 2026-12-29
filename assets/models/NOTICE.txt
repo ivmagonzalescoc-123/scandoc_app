@@ -1,0 +1,4 @@
+person.onnx: MODNet by Zhanghan Ke and others, https://github.com/ZHKKKe/MODNet
+parts.onnx: Selfie multiclass segmentation by Google (MediaPipe)
+Both are under the Apache License 2.0 (LICENSE.txt), and were changed: their weights
+are stored as 8-bit numbers, and parts.onnx was converted from TensorFlow Lite.

@@ -11,3 +11,16 @@
 -keep class * implements com.google.firebase.components.ComponentRegistrar {
     <init>();
 }
+
+
+# AdMob brings WorkManager, which starts together with the app and makes these by
+# reflection too. Without them the app closes as soon as it is opened (0.8.0).
+-keep class * extends androidx.room.RoomDatabase {
+    <init>();
+}
+-keep class * extends androidx.work.InputMerger {
+    <init>();
+}
+
+# The native part of ONNX Runtime looks its Java classes up by name.
+-keep class ai.onnxruntime.** { *; }

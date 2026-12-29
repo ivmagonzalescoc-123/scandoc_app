@@ -10,7 +10,7 @@ import '../models.dart';
 /// in pixels. Corners are named from the reader's point of view, so a sideways
 /// line keeps its direction.
 class PageTextLine {
-  const PageTextLine(this.text, this.topLeft, this.topRight, this.bottomLeft, [this.words]);
+  const PageTextLine(this.text, this.topLeft, this.topRight, this.bottomLeft, [this.words, this.sure]);
 
   final String text;
   final Point<num> topLeft, topRight, bottomLeft;
@@ -19,15 +19,23 @@ class PageTextLine {
   /// by ScanDoc 0.6 or older.
   final List<PageTextLine>? words;
 
+  /// How sure text recognition is of a word, up to 1. It is 0 when it doesn't
+  /// tell, and null for lines, and for words read by ScanDoc 0.8 or older.
+  final double? sure;
+
   List<dynamic> toJson() =>
-      [text, topLeft.x, topLeft.y, topRight.x, topRight.y, bottomLeft.x, bottomLeft.y, ?words];
+      [text, topLeft.x, topLeft.y, topRight.x, topRight.y, bottomLeft.x, bottomLeft.y, ?words, ?sure];
 
   factory PageTextLine.fromJson(List<dynamic> j) => PageTextLine(
         j[0] as String,
         Point(j[1] as num, j[2] as num),
         Point(j[3] as num, j[4] as num),
         Point(j[5] as num, j[6] as num),
-        j.length < 8 ? null : [for (final word in j[7] as List) PageTextLine.fromJson(word as List)],
+        switch (j.elementAtOrNull(7)) {
+          final List<dynamic> words => [for (final word in words) PageTextLine.fromJson(word as List)],
+          _ => null,
+        },
+        switch (j.elementAtOrNull(7)) { final num sure => sure.toDouble(), _ => null },
       );
 }
 
@@ -50,12 +58,13 @@ typedef OnPages = void Function(int done, int total);
 /// Recognizes the text of pages that have not been read yet (Latin script, on
 /// the device, works offline). Failures are skipped: the PDF is still exported,
 /// that page just isn't searchable. A book takes minutes the first time, so
-/// [onPages] can show how far it is. With [words], pages of which only the lines
-/// are known are read again.
+/// [onPages] can show how far it is. With [words], pages that were read by an
+/// older version, without what a Word file needs, are read again.
 Future<void> recognizeText(ScanDocument doc, String rootPath, {OnPages? onPages, bool words = false}) async {
   bool known(ScanPage page) {
     final lines = readPageText(rootPath, page);
-    return lines != null && !(words && lines.any((line) => line.words == null));
+    return lines != null &&
+        !(words && lines.any((line) => line.words == null || line.words!.any((word) => word.sure == null)));
   }
 
   final pending = [for (final p in doc.pages) if (!known(p)) p];
@@ -74,7 +83,14 @@ Future<void> recognizeText(ScanDocument doc, String rootPath, {OnPages? onPages,
                 PageTextLine(line.text, line.cornerPoints[0], line.cornerPoints[1], line.cornerPoints[3], [
                   for (final word in line.elements)
                     if (word.cornerPoints.length == 4)
-                      PageTextLine(word.text, word.cornerPoints[0], word.cornerPoints[1], word.cornerPoints[3]),
+                      PageTextLine(
+                        word.text,
+                        word.cornerPoints[0],
+                        word.cornerPoints[1],
+                        word.cornerPoints[3],
+                        null,
+                        word.confidence ?? 0,
+                      ),
                 ]),
         ];
         await File('$rootPath/${textFileFor(page.file)}').writeAsString(jsonEncode(lines), flush: true);

@@ -7,24 +7,21 @@ import '../theme.dart';
 
 typedef NavItem = ({IconData icon, IconData selectedIcon, String label});
 
-/// A button in the tab bar that does something, and is never open like a tab.
-/// It can't be tapped while [onTap] is null.
-typedef NavAction = ({IconData icon, String label, VoidCallback? onTap});
+/// A round bar that floats above the bottom of the page, for the tabs and for the
+/// tools that take their place. The page scrolls on behind it.
+class Island extends StatelessWidget {
+  const Island({super.key, required this.child, this.width = 480});
 
-/// The tab bar. The open tab has a filled icon in another color, with nothing
-/// behind it. The [action] comes after the first tab.
-class NavBar extends StatelessWidget {
-  const NavBar({super.key, required this.items, required this.index, required this.onSelected, this.action});
+  final Widget child;
 
-  final List<NavItem> items;
-  final int index;
-  final ValueChanged<int> onSelected;
-  final NavAction? action;
+  /// How wide it is, if the screen has that much room.
+  final double width;
 
-  /// Without the phone's own buttons below it.
-  static const height = 70.0;
+  static const barHeight = 68.0;
 
-  static const _iconSize = 24.0;
+  /// With the room around it, but without the phone's own buttons below it.
+  static const height = _above + barHeight + _below;
+  static const _above = 8.0, _below = 10.0, _beside = 16.0;
 
   static Color colorOf(BuildContext context) =>
       Theme.of(context).brightness == Brightness.dark ? const Color(0xFF172B5E) : Brand.navy;
@@ -32,119 +29,187 @@ class NavBar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final dark = Theme.of(context).brightness == Brightness.dark;
-    final inset = MediaQuery.paddingOf(context).bottom;
-    return RepaintBoundary(
-      child: MediaQuery.withClampedTextScaling(
-        maxScaleFactor: 1.5,
-        child: Container(
-          height: height + inset,
-          padding: EdgeInsets.only(bottom: inset),
-          decoration: BoxDecoration(
-            color: colorOf(context),
-            borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
-            border: dark ? Border.all(color: const Color(0x33FFFFFF)) : null,
-            boxShadow: const [BoxShadow(color: Color(0x260B1E4A), blurRadius: 8, offset: Offset(0, -2))],
-          ),
-          child: LayoutBuilder(
-            builder: (context, box) => Center(
-              child: SizedBox(
-                // On a wide screen the tabs stay together in the middle.
-                width: math.min(box.maxWidth - 32, 480),
-                child: Material(
-                  type: MaterialType.transparency,
-                  child: Row(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      for (final (i, item) in items.indexed) ...[
-                        Expanded(child: _tab(context, i, item)),
-                        if (action case final action? when i == 0) Expanded(child: _button(action)),
-                      ],
-                    ],
+    final page = dark ? const Color(0xFF0A1431) : const Color(0xFFDAE6F4);
+    return SizedBox(
+      height: height + MediaQuery.paddingOf(context).bottom,
+      child: Stack(
+        children: [
+          // The list fades away behind it, so that its text stays easy to read.
+          Positioned.fill(
+            child: IgnorePointer(
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    begin: Alignment.topCenter,
+                    end: Alignment.bottomCenter,
+                    colors: [page.withValues(alpha: 0), page.withValues(alpha: 0.92)],
                   ),
                 ),
               ),
             ),
           ),
-        ),
+          Positioned(
+            left: _beside,
+            right: _beside,
+            bottom: _below + MediaQuery.paddingOf(context).bottom,
+            child: Center(
+              heightFactor: 1,
+              child: ConstrainedBox(
+                constraints: BoxConstraints(minHeight: barHeight, maxWidth: width),
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    color: colorOf(context),
+                    borderRadius: BorderRadius.circular(barHeight / 2),
+                    border: Border.all(color: Color(dark ? 0x33FFFFFF : 0x1FFFFFFF)),
+                    boxShadow: const [BoxShadow(color: Color(0x4D0B1E4A), blurRadius: 24, offset: Offset(0, 8))],
+                  ),
+                  child: Material(
+                    type: MaterialType.transparency,
+                    borderRadius: BorderRadius.circular(barHeight / 2),
+                    clipBehavior: Clip.antiAlias,
+                    child: child,
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ],
       ),
     );
   }
+}
 
-  Widget _tab(BuildContext context, int i, NavItem item) {
-    final open = i == index;
+/// The tabs, in an [Island]. A circle is behind the icon of the open one. It
+/// stretches to the next tab, like a drop, and becomes a circle again there.
+class IslandNavBar extends StatelessWidget {
+  const IslandNavBar({super.key, required this.items, required this.index, required this.onSelected});
+
+  final List<NavItem> items;
+  final int index;
+  final ValueChanged<int> onSelected;
+
+  static const _circle = 40.0, _circleTop = 6.0;
+
+  /// Left and right of all tabs, inside the round ends.
+  static const _ends = 10.0;
+
+  @override
+  Widget build(BuildContext context) => RepaintBoundary(
+        child: MediaQuery.withClampedTextScaling(
+          maxScaleFactor: 1.4,
+          child: Island(
+            width: _ends * 2 + 88 * items.length,
+            child: LayoutBuilder(
+              builder: (context, box) {
+                final tab = (box.maxWidth - _ends * 2) / items.length;
+                // The side in front is faster than the one behind.
+                return _follow(context, 280, Curves.easeOutCubic, (front) {
+                  return _follow(context, 460, const Cubic(0.45, 0, 0.15, 1.12), (behind) {
+                    final from = math.min(front, behind), to = math.max(front, behind);
+                    final long = tab * (to - from), thin = math.min(8.0, long * 0.12);
+                    return SizedBox(
+                      height: Island.barHeight,
+                      child: Stack(
+                        children: [
+                          Positioned(
+                            left: _ends + tab * (from + 0.5) - _circle / 2,
+                            top: _circleTop + thin / 2,
+                            width: long + _circle,
+                            height: _circle - thin,
+                            child: const DecoratedBox(
+                              key: ValueKey('circle'),
+                              decoration: ShapeDecoration(
+                                color: Brand.beam,
+                                shape: StadiumBorder(),
+                                shadows: [BoxShadow(color: Color(0x5900C8F5), blurRadius: 12)],
+                              ),
+                            ),
+                          ),
+                          Padding(
+                            padding: const EdgeInsets.symmetric(horizontal: _ends),
+                            child: Row(
+                              children: [
+                                for (final (i, item) in items.indexed)
+                                  Expanded(
+                                    child: _tab(i, item, 1 - (math.max(from - i, i - to) / 0.45).clamp(0.0, 1.0)),
+                                  ),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ),
+                    );
+                  });
+                });
+              },
+            ),
+          ),
+        ),
+      );
+
+  /// Moves to the open tab, also from halfway to another one.
+  Widget _follow(BuildContext context, int ms, Curve curve, Widget Function(double at) build) =>
+      TweenAnimationBuilder<double>(
+        tween: Tween(end: index.toDouble()),
+        duration: MediaQuery.disableAnimationsOf(context) ? Duration.zero : Duration(milliseconds: ms),
+        curve: curve,
+        builder: (_, at, _) => build(at),
+      );
+
+  /// One tab. [lit] is 1 while the circle is behind its icon.
+  Widget _tab(int i, NavItem item, double lit) {
+    const resting = Color(0xFFB4C4DC);
     return Semantics(
       button: true,
-      selected: open,
+      selected: i == index,
       child: InkWell(
         onTap: () {
-          if (!open) HapticFeedback.selectionClick();
+          if (i != index) HapticFeedback.selectionClick();
           onSelected(i);
         },
         splashFactory: NoSplash.splashFactory,
         hoverColor: Colors.transparent,
         highlightColor: Colors.transparent,
-        child: TweenAnimationBuilder<Color?>(
-          tween: ColorTween(end: open ? Brand.beam : const Color(0xFFB4C4DC)),
-          duration: MediaQuery.disableAnimationsOf(context) ? Duration.zero : const Duration(milliseconds: 180),
-          builder: (_, color, _) => _content(
-            Icon(open ? item.selectedIcon : item.icon, size: _iconSize, color: color),
-            item.label,
-            color!,
-            open ? FontWeight.w700 : FontWeight.w500,
-          ),
+        child: Column(
+          children: [
+            const SizedBox(height: _circleTop),
+            SizedBox(
+              height: _circle,
+              child: Transform.scale(
+                scale: 0.94 + 0.1 * lit,
+                child: Icon(
+                  lit > 0.5 ? item.selectedIcon : item.icon,
+                  size: 24,
+                  color: Color.lerp(resting, Brand.navy, lit),
+                ),
+              ),
+            ),
+            Expanded(
+              // Staff have five tabs. On a small phone the longest name is a bit smaller,
+              // and never touches the one beside it.
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 3),
+                child: Center(
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: Text(
+                      item.label,
+                      maxLines: 1,
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        height: 1.1,
+                        fontWeight: i == index ? FontWeight.w700 : FontWeight.w500,
+                        color: Color.lerp(resting, Colors.white, lit),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+            const SizedBox(height: 4),
+          ],
         ),
       ),
     );
   }
-
-  /// The [action], which stands out because it is what the app is for.
-  Widget _button(NavAction action) => Semantics(
-        button: true,
-        enabled: action.onTap != null,
-        child: InkWell(
-          onTap: action.onTap == null
-              ? null
-              : () {
-                  HapticFeedback.lightImpact();
-                  action.onTap!();
-                },
-          splashFactory: NoSplash.splashFactory,
-          hoverColor: Colors.transparent,
-          highlightColor: Colors.transparent,
-          child: Opacity(
-            opacity: action.onTap == null ? 0.5 : 1,
-            child: _content(
-              Container(
-                width: 48,
-                height: 34,
-                decoration: BoxDecoration(color: Brand.beam, borderRadius: BorderRadius.circular(13)),
-                child: Icon(action.icon, size: _iconSize, color: Brand.navy),
-              ),
-              action.label,
-              Colors.white,
-              FontWeight.w700,
-            ),
-          ),
-        ),
-      );
-
-  /// An icon with its name below it. The icons are all centered on one line, and
-  /// so are the names. A long name gets smaller when there is little room.
-  static Widget _content(Widget icon, String label, Color color, FontWeight weight) => Stack(
-        children: [
-          Positioned(top: 7, left: 0, right: 0, height: 34, child: Center(child: icon)),
-          Positioned(
-            top: 42,
-            bottom: 5,
-            left: 2,
-            right: 2,
-            child: Center(
-              child: FittedBox(
-                fit: BoxFit.scaleDown,
-                child: Text(label, maxLines: 1, style: TextStyle(fontSize: 12, fontWeight: weight, color: color)),
-              ),
-            ),
-          ),
-        ],
-      );
 }

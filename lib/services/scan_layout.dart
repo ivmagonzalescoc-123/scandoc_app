@@ -93,7 +93,7 @@ class ScanParagraph extends ScanPart {
   double lines = 1;
 
   /// Lines drawn right above and below it: how far away, and how thick.
-  ({double away, double thickness})? ruleAbove, ruleBelow;
+  ({double away, double thickness, int? color})? ruleAbove, ruleBelow;
 
   @override
   double get top => baselines.first - size * 0.8;
@@ -128,6 +128,9 @@ class ScanTable extends ScanPart {
   /// How far it starts from the edge of the text around it.
   double indent = 0;
 
+  /// The color of its lines as 0xRRGGBB. Null for black.
+  int? color;
+
   @override
   double get top => ys.first;
   @override
@@ -147,9 +150,10 @@ class ScanColumns extends ScanPart {
   final bool line;
 }
 
-/// A logo, stamp, signature or photo.
-/// A watermark is [faint], and goes where Word keeps its own.
-typedef ScanPicture = ({Box box, Uint8List jpeg, bool faint});
+/// A logo, stamp, signature, photo, or something written by hand. A watermark is
+/// [faint], and goes where Word keeps its own. What is in a colored cell of a
+/// table goes in [front] of it, or the color would hide it.
+typedef ScanPicture = ({Box box, Uint8List jpeg, bool faint, bool front});
 
 class ScanLayout {
   ScanLayout({
@@ -165,7 +169,25 @@ class ScanLayout {
     this.frame,
     this.tint,
     this.lines = const [],
-  });
+  }) : isPicture = false;
+
+  /// A page that is written by hand as a whole.
+  ScanLayout.picture(this.width, this.height)
+      : isPicture = true,
+        font = DocumentFont.arial,
+        left = 0,
+        right = width,
+        top = 0,
+        shift = 0,
+        parts = const [],
+        pictures = const [],
+        lines = const [],
+        frame = null,
+        tint = null;
+
+  /// Whether the scan itself is the page, because there is hardly any printed
+  /// text on it.
+  final bool isPicture;
 
   /// The size of the paper.
   final double width, height;
@@ -181,7 +203,7 @@ class ScanLayout {
   final List<ScanPicture> pictures;
 
   /// Drawn lines that are not between parts of the text.
-  final List<Box> lines;
+  final List<({Box box, int? color})> lines;
 
   /// How thick the line around the whole page is, if there is one.
   final double? frame;

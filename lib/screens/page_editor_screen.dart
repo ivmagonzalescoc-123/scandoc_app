@@ -201,15 +201,15 @@ class _PageEditorScreenState extends State<PageEditorScreen> with TickerProvider
     if (all != null && mounted) await downloadImages(context, doc, all ? null : [page]);
   }
 
-  /// Opens the page to draw on or to [sign]. With "Apply to all", what was
-  /// added goes to the same place on every page.
-  Future<void> _markup(ScanDocument doc, ScanPage page, {required bool sign}) async {
+  /// Opens the page to draw on, to sign or to put an image on. With "Apply to
+  /// all", what was added goes to the same place on every page.
+  Future<void> _markup(ScanDocument doc, ScanPage page, MarkupStart start) async {
     if (!await unlockMarkup(context, doc) || !mounted) return;
     final ids = _targets(doc, page);
     final marks = await Navigator.of(context).push(
       MaterialPageRoute<List<Mark>>(
         fullscreenDialog: true,
-        builder: (_) => MarkupScreen(page: page, sign: sign, pageCount: ids.length),
+        builder: (_) => MarkupScreen(page: page, start: start, pageCount: ids.length),
       ),
     );
     if (marks == null || !mounted) return;
@@ -794,8 +794,14 @@ class _PageEditorScreenState extends State<PageEditorScreen> with TickerProvider
           'Rotate',
           () => _store.rotatePages(doc.id, _targets(doc, page).toSet()),
         ),
-        ToolButton(Icons.edit_outlined, 'Draw', () => _markup(doc, page, sign: false), locked: !canMark),
-        ToolButton(Icons.draw_outlined, 'Sign', () => _markup(doc, page, sign: true), locked: !canMark),
+        ToolButton(Icons.edit_outlined, 'Draw', () => _markup(doc, page, MarkupStart.draw), locked: !canMark),
+        ToolButton(Icons.draw_outlined, 'Sign', () => _markup(doc, page, MarkupStart.sign), locked: !canMark),
+        ToolButton(
+          Icons.add_photo_alternate_outlined,
+          'Image',
+          () => requirePremium(context, 'Attaching images', () => _markup(doc, page, MarkupStart.image)),
+          locked: !fullAccess,
+        ),
         ToolButton(Icons.delete_outline, 'Delete', () => _delete(doc, page)),
       ],
     );

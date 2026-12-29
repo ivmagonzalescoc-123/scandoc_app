@@ -406,7 +406,7 @@ double placeParts(List<ScanPart> parts, double top, DocumentFont font) {
         at += part.before + above + part.baselines.length * part.lines * height;
         if (part.ruleBelow case final rule?) {
           final away = (rule.away - (at - part.baselines.last)).clamp(0.0, 30.0);
-          part.ruleBelow = (away: away, thickness: rule.thickness);
+          part.ruleBelow = (away: away, thickness: rule.thickness, color: rule.color);
           at += away + rule.thickness;
         }
       case ScanTable():

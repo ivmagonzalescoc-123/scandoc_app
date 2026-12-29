@@ -359,13 +359,26 @@ Future<bool> unlockMarkup(BuildContext context, ScanDocument doc) async {
 
 /// Puts a signature on one page. Returns the ID of that page, or null if
 /// nothing was signed.
-Future<String?> signDocument(BuildContext context, ScanDocument doc) async {
+Future<String?> signDocument(BuildContext context, ScanDocument doc) =>
+    _markPage(context, doc, MarkupStart.sign, 'Which page to sign?');
+
+/// Puts an ID photo, a scanned ID card or any other picture on one page, for
+/// Premium. Returns the ID of that page, or null if nothing was added.
+Future<String?> attachImage(BuildContext context, ScanDocument doc) async {
+  String? page;
+  await requirePremium(context, 'Attaching images', () async {
+    page = await _markPage(context, doc, MarkupStart.image, 'On which page?');
+  });
+  return page;
+}
+
+Future<String?> _markPage(BuildContext context, ScanDocument doc, MarkupStart start, String question) async {
   final store = context.read<DocumentsStore>();
-  final page = doc.pages.length == 1 ? doc.pages.single : await _choosePage(context, doc);
+  final page = doc.pages.length == 1 ? doc.pages.single : await _choosePage(context, doc, question);
   if (page == null || !context.mounted) return null;
   if (!await unlockMarkup(context, doc) || !context.mounted) return null;
   final marks = await Navigator.of(context).push(
-    MaterialPageRoute<List<Mark>>(fullscreenDialog: true, builder: (_) => MarkupScreen(page: page, sign: true)),
+    MaterialPageRoute<List<Mark>>(fullscreenDialog: true, builder: (_) => MarkupScreen(page: page, start: start)),
   );
   if (marks == null || !context.mounted) return null;
   try {
@@ -382,9 +395,9 @@ Future<String?> signDocument(BuildContext context, ScanDocument doc) async {
   return page.id;
 }
 
-Future<ScanPage?> _choosePage(BuildContext context, ScanDocument doc) => showGlassSheet<ScanPage>(
+Future<ScanPage?> _choosePage(BuildContext context, ScanDocument doc, String question) => showGlassSheet<ScanPage>(
       context,
-      title: 'Which page to sign?',
+      title: question,
       builder: (sheet) {
         final width = (MediaQuery.sizeOf(sheet).width - 40 - 24) / 3;
         return [
@@ -529,6 +542,13 @@ Future<void> showDocumentMenu(BuildContext context, ScanDocument doc) async {
           title: const Text('Sign'),
           subtitle: const Text('Add your signature to a page'),
           onTap: () => Navigator.pop(sheet, signDocument),
+        ),
+        ListTile(
+          leading: const Icon(Icons.add_photo_alternate_outlined),
+          title: const Text('Attach an image'),
+          subtitle: const Text('An ID photo, a scanned ID card, or a picture'),
+          trailing: context.read<MembershipStore>().hasFullAccess ? null : const PremiumLock(),
+          onTap: () => Navigator.pop(sheet, attachImage),
         ),
         ListTile(
           leading: const Icon(Icons.tune),

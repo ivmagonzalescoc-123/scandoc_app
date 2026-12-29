@@ -14,6 +14,7 @@ import 'package:scandoc/screens/admin/banner_crop_screen.dart';
 import 'package:scandoc/screens/home_screen.dart';
 import 'package:scandoc/screens/inbox_screen.dart';
 import 'package:scandoc/screens/upgrade_screen.dart';
+import 'package:scandoc/services/ads.dart';
 import 'package:scandoc/services/api.dart';
 import 'package:scandoc/services/scanner.dart';
 import 'package:scandoc/services/storage.dart';
@@ -445,6 +446,19 @@ void main() {
     expect(on('Opening ad'), isTrue);
     expect(store.showsAd(AdKind.appOpen), isTrue);
     expect(store.opensWithAd, isFalse, reason: 'staff have Premium');
+
+    // They can still look at it, and hear why if there is none.
+    final play = OpeningAd.player;
+    addTearDown(() => OpeningAd.player = play);
+    var shown = 0;
+    OpeningAd.player = () async => shown++;
+    await tap(find.text('Try it now'));
+    expect((shown, find.text('No ad to show').evaluate().length), (1, 0));
+    OpeningAd.player = () async => throw AdUnavailableException();
+    await tap(find.text('Try it now'));
+    expect(find.text('No ad to show'), findsOneWidget);
+    await tester.tapAt(const Offset(5, 5));
+    await tester.pumpAndSettle();
 
     news['ads'] = ads = {...ads, 'watermark': false};
     await tap(ad('Remove the ScanDoc watermark'));

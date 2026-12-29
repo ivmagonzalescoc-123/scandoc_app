@@ -54,8 +54,9 @@ class _DocumentScreenState extends State<DocumentScreen> {
   /// The page in the preview, counted from 0.
   int _shownPage(ScanDocument doc) => math.min(_shown.value, doc.pages.length - 1);
 
-  Future<void> _sign(ScanDocument doc) async {
-    final page = await signDocument(context, doc);
+  /// Signs a page or puts an image on it, and then shows that page.
+  Future<void> _add(ScanDocument doc, Future<String?> Function(BuildContext, ScanDocument) action) async {
+    final page = await action(context, doc);
     if (page == null || !mounted) return;
     final at = doc.pages.indexWhere((p) => p.id == page);
     if (at >= 0 && _preview.hasClients) _preview.jumpToPage(at);
@@ -146,7 +147,7 @@ class _DocumentScreenState extends State<DocumentScreen> {
         actions: [
           if (pages.isNotEmpty) ...[
             TextButton.icon(
-              onPressed: () => _sign(doc),
+              onPressed: () => _add(doc, signDocument),
               icon: const Icon(Icons.draw_outlined, size: 20),
               label: _locked('Sign', fullAccess || doc.markupUnlocked),
             ),
@@ -276,6 +277,18 @@ class _DocumentScreenState extends State<DocumentScreen> {
                       onTap: () => editStamps(context, doc, page: _shownPage(doc)),
                     ),
                   ),
+                if (pages.isNotEmpty) ...[
+                  const SizedBox(height: 8),
+                  Card(
+                    child: ListTile(
+                      leading: const Icon(Icons.add_photo_alternate_outlined),
+                      title: _locked('Attach an image', fullAccess),
+                      subtitle: const Text('An ID photo, a scanned ID card, or a picture'),
+                      trailing: const Icon(Icons.chevron_right),
+                      onTap: () => _add(doc, attachImage),
+                    ),
+                  ),
+                ],
                 const SizedBox(height: 20),
                 if (pages.isNotEmpty) const SectionTitle('Pages'),
                 if (pages.length > 1)

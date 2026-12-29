@@ -92,4 +92,6 @@ flutter {
 
 dependencies {
     implementation("com.google.android.gms:play-services-code-scanner:16.1.0")
+    // Runs the models that cut people out of photos. Newer versions make the APK 13 MB larger.
+    implementation("com.microsoft.onnxruntime:onnxruntime-android:1.22.0")
 }

@@ -25,8 +25,8 @@ class CameraDeniedException implements Exception {}
 
 /// Opens the native document scanner (VisionKit on iOS, ML Kit on Android).
 /// Both detect the paper edges automatically, straighten the perspective and
-/// let the user drag the corners to adjust the crop. The scanner asks for
-/// camera permission itself the first time.
+/// let the user drag the corners to adjust the crop. Google's scanner has the
+/// camera permission itself. On phones without it, `MainActivity.kt` asks.
 ///
 /// With [enhance], Android's scanner also brightens and cleans up the picture.
 /// That suits paper, but spoils photos and colored cards.
@@ -45,7 +45,8 @@ Future<List<String>> scanDocuments(ScanMode mode, {bool enhance = true, bool lim
     // VisionKit on iOS always allows several pages, so enforce single mode here.
     return mode == ScanMode.single ? images.take(1).toList() : images;
   } on CunningDocumentScannerException catch (e) {
-    if (e.code == 'permission_denied') throw CameraDeniedException();
+    // The second one comes from MainActivity.kt.
+    if (e.code == 'permission_denied' || e.message.contains('camera_denied')) throw CameraDeniedException();
     rethrow;
   }
 }

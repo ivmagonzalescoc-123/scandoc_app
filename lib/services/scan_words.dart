@@ -6,9 +6,12 @@ import 'page_text.dart';
 
 /// A word on a page, with what its letters look like. Places are in points.
 class ScanWord {
-  ScanWord(this.text, this.box);
+  ScanWord(this.text, this.box, [this.sure = 0]);
 
   final String text;
+
+  /// How sure text recognition is of it, up to 1, or 0 if it doesn't tell.
+  final double sure;
 
   /// Right around its letters, once they were measured.
   Box box;
@@ -75,7 +78,7 @@ List<List<ScanWord>> placeWords(List<PageTextLine> lines, PageInk ink, int width
     final words = <ScanWord>[];
     if (line.words case final known? when known.isNotEmpty) {
       for (final word in known) {
-        if (word.text.trim().isNotEmpty) words.add(ScanWord(word.text.trim(), boxOf(word)));
+        if (word.text.trim().isNotEmpty) words.add(ScanWord(word.text.trim(), boxOf(word), word.sure ?? 0));
       }
     } else {
       // Only the line is known: the words are where letters of usual widths are.

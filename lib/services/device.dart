@@ -24,3 +24,15 @@ Future<Map<String, String>> deviceHeaders() async {
     return const {};
   }
 }
+
+/// Opens the page about ScanDoc in the phone's own settings, where people can
+/// allow the camera after all. Returns false if that isn't possible.
+Future<bool> openAppSettings() async {
+  try {
+    return await const MethodChannel('scandoc/device').invokeMethod<bool>('settings') ?? false;
+  } on PlatformException {
+    return false;
+  } on MissingPluginException {
+    return false;
+  }
+}

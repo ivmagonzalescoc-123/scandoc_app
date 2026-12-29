@@ -444,7 +444,7 @@ class _SignatureScreenState extends State<SignatureScreen> {
     );
   }
 
-  Widget _sizeSlider() => _LabeledSlider(
+  Widget _sizeSlider() => LabeledSlider(
         'Size',
         value: _size,
         min: 0.008,
@@ -452,41 +452,12 @@ class _SignatureScreenState extends State<SignatureScreen> {
         onChanged: (v) => setState(() => _size = v),
       );
 
-  Widget _opacitySlider() => _LabeledSlider(
+  Widget _opacitySlider() => LabeledSlider(
         'Opacity',
         value: _opacity,
         min: 0.2,
         max: 1,
         onChanged: (v) => setState(() => _opacity = v),
-      );
-}
-
-class _LabeledSlider extends StatelessWidget {
-  const _LabeledSlider(this.label, {required this.value, required this.min, required this.max, required this.onChanged});
-
-  final String label;
-  final double value, min, max;
-  final ValueChanged<double> onChanged;
-
-  @override
-  Widget build(BuildContext context) => Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Text(label, style: const TextStyle(fontSize: 12)),
-          SizedBox(
-            height: 36,
-            child: Semantics(
-              label: label,
-              child: Slider(
-                value: value,
-                min: min,
-                max: max,
-                padding: const EdgeInsets.symmetric(horizontal: 14),
-                onChanged: onChanged,
-              ),
-            ),
-          ),
-        ],
       );
 }
 

@@ -9,13 +9,16 @@ import 'package:flutter/services.dart';
 /// more pages, and becomes the icon of the app. It is drawn by
 /// `design/home-clip`, and `design/convert_clip.py` makes its files.
 ///
-/// It must never slow the app down:
+/// It loops for as long as someone looks at it, and must never slow the app down:
 /// - Each picture is decoded beside the app's own work, which doesn't wait for it.
+///   Some are ready ahead of time, for when the phone is busy.
 /// - Between two pictures nothing is drawn at all.
 /// - It stands still while someone scrolls, while another tab, page or window is
 ///   open, when it is out of sight, and while ScanDoc is in the background.
-/// - It plays [_plays] times. After that it is a picture like any other.
-/// - A phone that can't keep up, or has animations turned off, shows that picture.
+/// - A phone that can't open the large pictures fast enough gets the small ones. One
+///   that can't do that either, or has animations turned off, shows a picture.
+///
+/// A picture that comes too late is waited for. It never stops halfway.
 class HomeClip extends StatefulWidget {
   const HomeClip({super.key, this.heading = true, this.open = _openAsset});
 
@@ -58,38 +61,67 @@ const _script = [
 /// The clip ends as it began, so the heading is back before it starts again.
 const _headingBack = 11950;
 
-class _HomeClipState extends State<HomeClip> {
-  static const _plays = 3;
+/// A decoded picture, and when it is shown: in the clip, and since the clip started.
+class _Ready {
+  const _Ready(this.image, {required this.index, required this.inClip, required this.at, required this.until});
 
-  /// How long the first picture stays before the first play, and before the next.
-  static const _before = Duration(milliseconds: 2400), _between = Duration(seconds: 5);
+  final ui.Image image;
+  final int index, inClip, at, until;
+}
+
+class _HomeClipState extends State<HomeClip> {
+  /// When it opens its file, so that the app has started by then, and when it plays.
+  static const _warmUp = Duration(milliseconds: 700), _before = Duration(milliseconds: 900);
+
+  /// How long the first picture stays before the next round, in milliseconds.
+  static const _between = 2200;
 
   /// How long it waits to go on after a pause.
   static const _pause = Duration(milliseconds: 250);
 
   /// The timer ends this much before a picture is due, so that the picture is
   /// ready for the screen's next turn and not the one after it.
-  static const _early = Duration(milliseconds: 8);
+  static const _early = 8;
 
-  /// This phone couldn't keep up. It isn't asked again until ScanDoc starts again.
-  static bool _tooSlow = false;
+  /// How many pictures are ready ahead of time, which is at most 16 MB, and how many
+  /// it takes to go on after waiting for one.
+  static const _most = 8, _enough = 5;
+
+  /// How many milliseconds a picture may take. Each is shown for 33.
+  static const _largeLimit = 20, _smallLimit = 45;
+
+  /// This phone couldn't keep up with the large pictures, or not with any. It isn't
+  /// asked again until ScanDoc starts again.
+  static bool _small = false, _tooSlow = false;
 
   final _picture = ValueNotifier<ui.Image?>(null);
   final _words = ValueNotifier<_Words?>(_heading);
   late final AppLifecycleListener _lifecycle;
   ScrollPosition? _scroll;
+  Timer? _timer;
+  bool _still = false, _onTop = true, _awake = true;
+  bool _running = false;
 
   ui.Codec? _codec;
-  ui.FrameInfo? _next;
-  Timer? _timer;
-  bool _running = false, _decoding = false, _due = false;
-  bool _still = false, _onTop = true, _awake = true, _done = false;
+  final _ready = <_Ready>[];
+  bool _filling = false;
 
-  /// The number and time of the next picture, and which play this is.
-  int _index = 0, _at = 0, _play = 0;
+  /// Rises when everything is thrown away, so that a picture that was still being
+  /// decoded isn't used anymore.
+  int _round = 0;
 
-  /// Rises with every picture that came too late, and falls with every other.
-  int _late = 0;
+  /// The number and times of the picture that is decoded next.
+  int _index = 0, _inClip = 0, _at = 0;
+
+  /// How long the first ones took. Null when that is known well enough.
+  List<int>? _took = [];
+
+  /// Whether the next picture wasn't ready, and how often that happened this round.
+  bool _waiting = false;
+  int _waits = 0;
+
+  /// The time of the screen at which the clip started. Null after a pause.
+  int? _start;
 
   @override
   void initState() {
@@ -97,11 +129,8 @@ class _HomeClipState extends State<HomeClip> {
     final state = WidgetsBinding.instance.lifecycleState;
     _awake = state == null || state == AppLifecycleState.resumed;
     _lifecycle = AppLifecycleListener(
-      // Whoever comes back to ScanDoc can see it again.
-      onShow: () {
-        _done = false;
-        _play = math.min(_play, 1);
-      },
+      // Android closes apps in the background that keep much memory.
+      onHide: _rewind,
       onStateChange: (state) {
         _awake = state == AppLifecycleState.resumed;
         _update();
@@ -124,9 +153,11 @@ class _HomeClipState extends State<HomeClip> {
 
   @override
   void dispose() {
+    _running = false;
     _lifecycle.dispose();
     _scroll?.isScrollingNotifier.removeListener(_update);
     _free();
+    _picture.value?.dispose();
     _picture.dispose();
     _words.dispose();
     super.dispose();
@@ -135,11 +166,19 @@ class _HomeClipState extends State<HomeClip> {
   /// Goes on or pauses, whenever something changed that matters for it.
   void _update() {
     final scrolling = _scroll?.isScrollingNotifier.value ?? false;
-    final run = !_still && !_tooSlow && !_done && _onTop && _awake && !scrolling;
+    final run = !_still && !_tooSlow && _onTop && _awake && !scrolling;
     if (run == _running) return;
     _running = run;
     _timer?.cancel();
-    if (run) _timer = Timer(_index <= 1 ? _before : _pause, _advance);
+    if (!run) return;
+    if (_codec != null) {
+      _timer = Timer(_pause, _go);
+      return;
+    }
+    _timer = Timer(_warmUp, () {
+      _fill();
+      _timer = Timer(_before, _go);
+    });
   }
 
   bool get _inSight {
@@ -149,86 +188,150 @@ class _HomeClipState extends State<HomeClip> {
     return middle > 0 && middle < MediaQuery.sizeOf(context).height;
   }
 
-  /// Shows the next picture, and has the one after it decoded meanwhile.
-  void _advance() {
+  /// Starts, or goes on after a pause, once some pictures are ready.
+  void _go() {
     if (!_running) return;
     // Scrolling back to it starts it again.
     if (!_inSight) {
       _running = false;
       return;
     }
-    final next = _next;
-    if (next == null) {
-      _due = true;
-      _decode();
+    _start = null;
+    _waiting = _ready.length < _enough;
+    _fill();
+    if (!_waiting) _show();
+  }
+
+  /// Shows the next picture.
+  void _show() {
+    if (!_running) return;
+    if (!_inSight) {
+      _running = false;
       return;
     }
-    _due = false;
-    _next = null;
-    final before = _picture.value;
+    if (_ready.isEmpty) {
+      // The last one stays until some are ready again.
+      _waits++;
+      _waiting = true;
+      _fill();
+      return;
+    }
+    final next = _ready.removeAt(0), old = _picture.value;
+    if (next.index == 0 && _slowRound()) return next.image.dispose();
     _picture.value = next.image;
-    before?.dispose();
-    _words.value = _at >= _headingBack ? _heading : _script.where((w) => _at >= w.from && _at < w.to).firstOrNull;
-
-    var wait = next.duration;
-    if (_index == 0) {
-      if (_play == _plays) return _finish();
-      if (_play++ > 0) wait = _between;
-    }
-    _at += next.duration.inMilliseconds;
-    if (++_index == _codec!.frameCount) _index = _at = 0;
-    WidgetsBinding.instance.addPostFrameCallback((_) {
+    old?.dispose();
+    _words.value =
+        next.inClip >= _headingBack ? _heading : _script.where((w) => next.inClip >= w.from && next.inClip < w.to).firstOrNull;
+    WidgetsBinding.instance.addPostFrameCallback((screen) {
       if (!mounted || !_running) return;
+      final now = screen.inMilliseconds;
+      // A little late is made up for. After more than that, it goes on from here.
+      if (_start == null || now - _start! - next.at > 150) _start = now - next.at;
       _timer?.cancel();
-      _timer = Timer(wait - _early, _advance);
+      _timer = Timer(Duration(milliseconds: math.max(0, next.until - (now - _start!) - _early)), _show);
     });
-    _decode();
+    _fill();
   }
 
-  Future<void> _decode() async {
-    if (_decoding || _next != null) return;
-    _decoding = true;
-    ui.FrameInfo? next;
-    final watch = Stopwatch()..start();
-    try {
-      _codec ??= await widget.open(large: _large);
-      if (mounted) next = await _codec!.getNextFrame();
-    } catch (_) {
-      _tooSlow = true;
-    }
-    _decoding = false;
-    if (!mounted) {
-      next?.image.dispose();
-      return _free();
-    }
-    // The first one had to open the file too.
-    if (_index > 1) _late = math.max(0, _late + (watch.elapsedMilliseconds > 33 ? 1 : -1));
-    if (_late > 12) _tooSlow = true;
-    _next = next;
-    if (_tooSlow) return _finish();
-    if (_due) _advance();
+  /// After a round that had to wait often, the next one starts with the small
+  /// pictures, or not at all. That is only decided at the start, where nobody sees it.
+  bool _slowRound() {
+    final slow = _waits > (_usesSmall ? 8 : 2);
+    _waits = 0;
+    if (!slow) return false;
+    _giveUp();
+    return true;
   }
 
-  bool get _large => context.size!.width * MediaQuery.devicePixelRatioOf(context) > 720;
-
-  /// Back to the first picture, to stay there.
-  void _finish() {
+  void _giveUp() {
+    _usesSmall ? _tooSlow = true : _small = true;
+    _rewind();
     _running = false;
-    _done = true;
-    _index = _at = _play = 0;
-    _words.value = _heading;
+    _update();
+  }
+
+  bool get _usesSmall => _small || context.size!.width * MediaQuery.devicePixelRatioOf(context) <= 720;
+
+  /// Decodes the next pictures, one after the other, until enough are ready.
+  Future<void> _fill() async {
+    if (_filling || !_running) return;
+    _filling = true;
+    final round = _round;
+    try {
+      while (_running && _ready.length < _most) {
+        final codec = _codec ?? await widget.open(large: !_usesSmall);
+        if (!mounted || round != _round) {
+          codec.dispose();
+          return;
+        }
+        // The first one had to open the file too.
+        final counts = _codec != null;
+        _codec = codec;
+        final watch = Stopwatch()..start();
+        final frame = await codec.getNextFrame();
+        if (!mounted || round != _round) {
+          frame.image.dispose();
+          return;
+        }
+        final shown = _index == 0 && _at > 0 ? _between : frame.duration.inMilliseconds;
+        _ready.add(_Ready(frame.image, index: _index, inClip: _inClip, at: _at, until: _at + shown));
+        _at += shown;
+        _inClip += frame.duration.inMilliseconds;
+        if (++_index == codec.frameCount) _index = _inClip = 0;
+        if (counts && _tooLong(watch.elapsedMilliseconds)) return _giveUp();
+        if (_waiting && _ready.length >= _enough) {
+          _waiting = false;
+          _start = null;
+          _timer?.cancel();
+          _show();
+        }
+      }
+    } catch (_) {
+      // Also when it was freed meanwhile. Else the file can't be opened.
+      if (mounted && round == _round) {
+        _tooSlow = true;
+        _rewind();
+        _running = false;
+      }
+    } finally {
+      _filling = false;
+      // Everything was thrown away meanwhile, and it may play again already.
+      if (mounted && round != _round && _codec == null && _waiting) _fill();
+    }
+  }
+
+  /// Whether this phone needs too long for a picture, from how long most of the first
+  /// ones took. One that is only busy for a moment doesn't count.
+  bool _tooLong(int ms) {
+    final took = _took;
+    if (took == null) return false;
+    took.add(ms);
+    if (took.length < _enough) return false;
+    _took = null;
+    return (took..sort())[took.length ~/ 2] > (_usesSmall ? _smallLimit : _largeLimit);
+  }
+
+  /// Back to the first picture.
+  void _rewind() {
     _free();
+    _picture.value?.dispose();
     _picture.value = null;
+    _words.value = _heading;
   }
 
   void _free() {
+    _round++;
     _timer?.cancel();
-    _due = false;
-    _picture.value?.dispose();
-    _next?.image.dispose();
-    _next = null;
+    for (final next in _ready) {
+      next.image.dispose();
+    }
+    _ready.clear();
     _codec?.dispose();
     _codec = null;
+    _index = _inClip = _at = _waits = 0;
+    _took = [];
+    _start = null;
+    _waiting = false;
   }
 
   @override
@@ -245,7 +348,7 @@ class _HomeClipState extends State<HomeClip> {
                     fit: StackFit.expand,
                     children: [
                       Offstage(offstage: image != null, child: first),
-                      if (image != null) RawImage(image: image, fit: BoxFit.fill, filterQuality: FilterQuality.medium),
+                      if (image != null) RawImage(key: const ValueKey('clip'), image: image, fit: BoxFit.fill, filterQuality: FilterQuality.medium),
                     ],
                   ),
                   child: Image.asset('assets/home/still.webp', fit: BoxFit.fill, gaplessPlayback: true),

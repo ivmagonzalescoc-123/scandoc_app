@@ -69,8 +69,13 @@ void main() {
 
   Future<Future<List<Mark>?>> open(WidgetTester tester) async {
     late BuildContext home;
-    await tester.pumpWidget(ChangeNotifierProvider.value(
-      value: store,
+    SharedPreferences.setMockInitialValues({});
+    final prefs = await SharedPreferences.getInstance();
+    await tester.pumpWidget(MultiProvider(
+      providers: [
+        ChangeNotifierProvider.value(value: store),
+        ChangeNotifierProvider(create: (_) => MembershipStore(Api(), prefs, null, null, null)),
+      ],
       child: MaterialApp(home: Builder(builder: (context) {
         home = context;
         return const SizedBox();

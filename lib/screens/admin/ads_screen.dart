@@ -3,6 +3,7 @@ import 'package:provider/provider.dart';
 
 import '../../config.dart';
 import '../../models.dart';
+import '../../services/ads.dart';
 import '../../state/news_store.dart';
 import '../../widgets/common.dart';
 import '../../widgets/glass.dart';
@@ -17,6 +18,14 @@ class AdsScreen extends StatelessWidget {
     if (saved == null || !context.mounted) return;
     context.read<NewsStore>().refresh();
     await reload();
+  }
+
+  Future<void> _preview(BuildContext context) async {
+    try {
+      await withProgress(context, 'Loading the ad…', OpeningAd.preview);
+    } catch (e) {
+      if (context.mounted) showMessage(context, 'No ad to show', '$e');
+    }
   }
 
   @override
@@ -39,13 +48,32 @@ class AdsScreen extends StatelessWidget {
             return [
               const SectionTitle('When ScanDoc opens'),
               Card(
-                child: turn(
-                  AdKind.appOpen,
-                  Icons.open_in_full,
-                  'Opening ad',
-                  whenOn: 'On: a full ad with “Continue to app”',
-                  whenOff: 'Off: the app opens without an ad',
+                child: Column(
+                  children: [
+                    turn(
+                      AdKind.appOpen,
+                      Icons.open_in_full,
+                      'Opening ad',
+                      whenOn: 'On: a full ad with “Continue to app”',
+                      whenOff: 'Off: the app opens without an ad',
+                    ),
+                    // Not with real ads: an admin who taps their own can lose the account.
+                    if (testAds)
+                      ListTile(
+                        leading: const Icon(Icons.play_circle_outline),
+                        title: const Text('Try it now'),
+                        subtitle: const Text('Shows a test ad on this phone'),
+                        onTap: () => _preview(context),
+                      ),
+                  ],
                 ),
+              ),
+              const SizedBox(height: 8),
+              Text(
+                'You don’t get this ad yourself, and neither do other staff and people with Premium. To see it like everyone '
+                'else, log out, close ScanDoc in your recent apps and open it again. It only shows when ScanDoc starts, not '
+                'when someone comes back to it.',
+                style: muted,
               ),
               const SizedBox(height: 24),
               const SectionTitle('Watch an ad, or get Premium'),
@@ -80,7 +108,7 @@ class AdsScreen extends StatelessWidget {
               Text(
                 'Phones hear about a change when ScanDoc is opened with internet. The opening ad then starts or stops '
                 'the time after that.\n\n'
-                'You don’t see any ads yourself, because staff have everything of Premium. Log out to try them.',
+                'Log out to try the others: staff have everything of Premium, so you don’t need to watch any.',
                 style: muted,
               ),
               if (testAds) ...[

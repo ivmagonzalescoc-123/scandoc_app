@@ -59,7 +59,7 @@ class SelectionBar extends StatelessWidget {
     final every = count == docs.length;
     return DecoratedBox(
       decoration: BoxDecoration(
-        color: NavBar.colorOf(context),
+        color: Island.colorOf(context),
         borderRadius: BorderRadius.circular(18),
         boxShadow: const [BoxShadow(color: Color(0x330B1E4A), blurRadius: 14, offset: Offset(0, 4))],
       ),
@@ -138,9 +138,14 @@ class SelectionTools extends StatelessWidget {
           duration: MediaQuery.disableAnimationsOf(context) ? Duration.zero : const Duration(milliseconds: 240),
           switchInCurve: Curves.easeOutCubic,
           switchOutCurve: Curves.easeInCubic,
-          transitionBuilder: (child, shown) => SlideTransition(
-            position: shown.drive(Tween(begin: const Offset(0, 1), end: Offset.zero)),
-            child: child,
+          // One bar shrinks while the other one grows out of it.
+          transitionBuilder: (child, shown) => FadeTransition(
+            opacity: shown,
+            child: ScaleTransition(
+              scale: shown.drive(Tween(begin: 0.86, end: 1.0)),
+              alignment: Alignment.bottomCenter,
+              child: child,
+            ),
           ),
           layoutBuilder: (now, before) => Stack(alignment: Alignment.bottomCenter, children: [...before, ?now]),
           child: ids == null ? child : _tools(context, [for (final id in ids) ?store.byId(id)]),
@@ -152,66 +157,48 @@ class SelectionTools extends StatelessWidget {
   Widget _tools(BuildContext context, List<ScanDocument> docs) {
     // A document can be empty, after deleting its pages.
     final full = [for (final doc in docs) if (doc.pageCount > 0) doc];
-    return Container(
-      // As high as the tab bar, so that nothing in the list moves.
-      height: NavBar.height + MediaQuery.paddingOf(context).bottom,
-      alignment: Alignment.bottomCenter,
-      child: DecoratedBox(
-        decoration: BoxDecoration(
-          color: NavBar.colorOf(context),
-          borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
-          boxShadow: const [BoxShadow(color: Color(0x260B1E4A), blurRadius: 8, offset: Offset(0, -2))],
-        ),
+    // In the same place as the tab bar, so that nothing in the list moves.
+    return MediaQuery.withClampedTextScaling(
+      maxScaleFactor: 1.3,
+      child: Island(
         child: Theme(
           data: darkTheme,
-          child: Material(
-            type: MaterialType.transparency,
-            child: SafeArea(
-              top: false,
-              child: MediaQuery.withClampedTextScaling(
-                maxScaleFactor: 1.3,
-                child: Center(
-                  heightFactor: 1,
-                  child: ConstrainedBox(
-                    constraints: const BoxConstraints(minHeight: NavBar.height, maxWidth: 480),
-                    child: Row(
-                      children: [
-                        ToolButton(
-                          Icons.download_outlined,
-                          'Save',
-                          full.isEmpty ? null : () => _save(context, selection, full),
-                        ),
-                        ToolButton(
-                          Icons.ios_share,
-                          'Share',
-                          full.isEmpty ? null : () => _share(context, selection, full),
-                        ),
-                        ToolButton(
-                          Icons.merge,
-                          'Merge',
-                          full.length < 2 ? null : () => _merge(context, selection, full),
-                        ),
-                        ToolButton(
-                          Icons.drive_file_move_outlined,
-                          'Folder',
-                          docs.isEmpty ? null : () => _move(context, selection, docs),
-                        ),
-                        ToolButton(
-                          Icons.more_horiz,
-                          'More',
-                          docs.isEmpty ? null : () => _more(context, selection, docs, full),
-                        ),
-                        ToolButton(
-                          Icons.delete_outline,
-                          'Delete',
-                          docs.isEmpty ? null : () => _delete(context, selection, docs),
-                          danger: true,
-                        ),
-                      ],
-                    ),
-                  ),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 10),
+            child: Row(
+              children: [
+                ToolButton(
+                  Icons.download_outlined,
+                  'Save',
+                  full.isEmpty ? null : () => _save(context, selection, full),
                 ),
-              ),
+                ToolButton(
+                  Icons.ios_share,
+                  'Share',
+                  full.isEmpty ? null : () => _share(context, selection, full),
+                ),
+                ToolButton(
+                  Icons.merge,
+                  'Merge',
+                  full.length < 2 ? null : () => _merge(context, selection, full),
+                ),
+                ToolButton(
+                  Icons.drive_file_move_outlined,
+                  'Folder',
+                  docs.isEmpty ? null : () => _move(context, selection, docs),
+                ),
+                ToolButton(
+                  Icons.more_horiz,
+                  'More',
+                  docs.isEmpty ? null : () => _more(context, selection, docs, full),
+                ),
+                ToolButton(
+                  Icons.delete_outline,
+                  'Delete',
+                  docs.isEmpty ? null : () => _delete(context, selection, docs),
+                  danger: true,
+                ),
+              ],
             ),
           ),
         ),

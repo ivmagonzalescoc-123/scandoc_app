@@ -2,12 +2,26 @@ import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
-import 'package:flutter/painting.dart';
+import 'package:flutter/rendering.dart';
 
 import '../models.dart';
 import 'image_ops.dart';
 import 'ink.dart';
 import 'storage.dart';
+
+/// The pictures of marks, once they are open. A mark keeps the same picture when
+/// it is moved.
+final _pictures = Expando<ui.Image>();
+
+/// Opens the pictures of [marks]. They can only be drawn after this.
+Future<void> openPictures(Iterable<Mark> marks) async {
+  for (final mark in marks) {
+    final picture = mark.picture;
+    if (picture != null) _pictures[picture] ??= await openImage(picture);
+  }
+}
+
+ui.Image? _pictureOf(Mark mark) => mark.picture == null ? null : _pictures[mark.picture!];
 
 /// Draws marks over a page of this size. Used on the screen and for the saved
 /// page, so both look the same.
@@ -26,7 +40,7 @@ void paintMarks(Canvas canvas, Size page, List<Mark> marks) {
         for (final stroke in mark.strokes) {
           _drawStroke(canvas, stroke, page.width, page.height, paint);
         }
-      case MarkType.text || MarkType.signature:
+      case MarkType.text || MarkType.signature || MarkType.picture:
         canvas
           ..save()
           ..translate(mark.x * page.width, mark.y * page.height)
@@ -37,6 +51,15 @@ void paintMarks(Canvas canvas, Size page, List<Mark> marks) {
           _textPainter(mark, page)
             ..paint(canvas, Offset.zero)
             ..dispose();
+        } else if (mark.type == MarkType.picture) {
+          if (_pictureOf(mark) case final picture?) {
+            canvas.drawImageRect(
+              picture,
+              Rect.fromLTWH(0, 0, picture.width.toDouble(), picture.height.toDouble()),
+              Offset.zero & size,
+              Paint()..filterQuality = FilterQuality.medium,
+            );
+          }
         } else {
           drawSignature(canvas, Signature(strokes: mark.strokes, color: mark.color, ink: mark.ink), size.width);
         }
@@ -102,6 +125,7 @@ Mark turnMark(Mark mark, int by) {
           ],
     ink: mark.ink,
     text: mark.text,
+    picture: mark.picture,
     x: x,
     y: y,
     turns: (mark.turns + by) % 4,
@@ -120,8 +144,12 @@ double signatureAspect(List<List<double>> strokes) {
   return bottom;
 }
 
-/// Size of a text or signature on the page, before it is turned.
+/// Size of a text, signature or picture on the page, before it is turned.
 Size placedSize(Mark mark, Size page) {
+  if (mark.type == MarkType.picture) {
+    final width = mark.size * page.longestSide, picture = _pictureOf(mark);
+    return Size(width, picture == null ? width : width * picture.height / picture.width);
+  }
   if (mark.type == MarkType.signature) {
     final width = mark.size * page.longestSide;
     return Size(width, width * signatureAspect(mark.strokes));
@@ -161,6 +189,7 @@ Signature? trimSignature(Signature drawn) {
 
 /// Puts [marks] on a page image for good.
 Future<Rendered> burnMarks(Uint8List image, List<Mark> marks) async {
+  await openPictures(marks);
   final source = await openImage(image);
   final (width, height) = (source.width, source.height);
   final recorder = ui.PictureRecorder();
@@ -175,4 +204,22 @@ Future<Rendered> burnMarks(Uint8List image, List<Mark> marks) async {
   source.dispose();
   result.dispose();
   return (bytes: await Storage.encodeJpeg(pixels, width, height), width: width, height: height);
+}
+
+/// A signature in the middle of a card.
+class SignaturePreview extends CustomPainter {
+  const SignaturePreview(this.signature);
+
+  final Signature signature;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final aspect = signatureAspect(signature.strokes);
+    final width = math.min(size.width - 32, (size.height - 20) / aspect);
+    canvas.translate((size.width - width) / 2, (size.height - width * aspect) / 2);
+    drawSignature(canvas, signature, width);
+  }
+
+  @override
+  bool shouldRepaint(SignaturePreview old) => old.signature != signature;
 }

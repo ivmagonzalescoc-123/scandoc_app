@@ -1,4 +1,6 @@
+import 'dart:convert';
 import 'dart:math' as math;
+import 'dart:typed_data';
 
 import 'services/document_lock.dart';
 
@@ -15,7 +17,7 @@ enum PageFilter {
   grayscale,
 }
 
-enum MarkType { pen, highlight, text, signature }
+enum MarkType { pen, highlight, text, signature, picture }
 
 /// The kinds of pen to sign with.
 enum InkLine {
@@ -94,6 +96,7 @@ class Mark {
     this.strokes = const [],
     this.ink = const SignatureInk(),
     this.text = '',
+    this.picture,
     this.x = 0.5,
     this.y = 0.5,
     this.turns = 0,
@@ -103,7 +106,7 @@ class Mark {
   final MarkType type;
   final int color;
 
-  /// Line width, height of the letters, or width of the signature.
+  /// Line width, height of the letters, or width of the signature or picture.
   final double size;
 
   /// Lines as x, y pairs. On the page for a pen or highlighter; for a signature
@@ -114,7 +117,10 @@ class Mark {
   final SignatureInk ink;
   final String text;
 
-  /// Middle of a text or signature.
+  /// A small JPEG or PNG, for example an ID photo. It is opened by `openPictures`.
+  final Uint8List? picture;
+
+  /// Middle of a text, signature or picture.
   final double x, y;
 
   /// Quarter turns clockwise, so it reads upright on a page that was rotated.
@@ -126,8 +132,8 @@ class Mark {
   /// The whole way it is turned.
   double get angle => turns * math.pi / 2 + tilt;
 
-  /// Text and signatures can be moved, resized and turned.
-  bool get isPlaced => type == MarkType.text || type == MarkType.signature;
+  /// Text, signatures and pictures can be moved, resized and turned.
+  bool get isPlaced => type == MarkType.text || type == MarkType.signature || type == MarkType.picture;
 
   Mark copyWith({
     int? color,
@@ -145,6 +151,7 @@ class Mark {
         strokes: strokes ?? this.strokes,
         ink: ink,
         text: text ?? this.text,
+        picture: picture,
         x: x ?? this.x,
         y: y ?? this.y,
         turns: turns,
@@ -158,6 +165,7 @@ class Mark {
         if (strokes.isNotEmpty) 'strokes': strokesToJson(strokes),
         if (type == MarkType.signature) 'ink': ink.toJson(),
         if (text.isNotEmpty) 'text': text,
+        if (picture != null) 'picture': base64Encode(picture!),
         'x': x,
         'y': y,
         'turns': turns,
@@ -171,6 +179,7 @@ class Mark {
         strokes: strokesFromJson(j['strokes']),
         ink: SignatureInk.fromJson(j['ink']),
         text: j['text'] as String? ?? '',
+        picture: switch (j['picture']) { final String data => base64Decode(data), _ => null },
         x: (j['x'] as num).toDouble(),
         y: (j['y'] as num).toDouble(),
         turns: j['turns'] as int? ?? 0,
@@ -548,6 +557,7 @@ class ScanDocument {
     this.markupUnlocked = false,
     this.translateUnlocked = false,
     this.stamps = const Stamps(),
+    this.isCard = false,
     this.lock,
     this.folder,
     this.deletedAt,
@@ -571,6 +581,10 @@ class ScanDocument {
   /// The same, to translate this document.
   final bool translateUnlocked;
   final Stamps stamps;
+
+  /// Whether it was made with the ID card scanner, so that its cards can be put on
+  /// other pages.
+  final bool isCard;
 
   /// Null without a password. While nobody entered it, the pages above are not
   /// known, nor anything else but the name, folder and dates.
@@ -617,6 +631,7 @@ class ScanDocument {
         markupUnlocked: markupUnlocked ?? this.markupUnlocked,
         translateUnlocked: translateUnlocked ?? this.translateUnlocked,
         stamps: stamps ?? this.stamps,
+        isCard: isCard,
         lock: lock == null ? this.lock : lock(),
         folder: folder == null ? this.folder : folder(),
         deletedAt: deletedAt == null ? this.deletedAt : deletedAt(),
@@ -651,6 +666,7 @@ class ScanDocument {
         if (markupUnlocked) 'markupUnlocked': true,
         if (translateUnlocked) 'translateUnlocked': true,
         if (!stamps.isNone) 'stamps': stamps.toJson(),
+        if (isCard) 'isCard': true,
       };
 
   factory ScanDocument.fromJson(Map<String, dynamic> j) => ScanDocument(
@@ -665,6 +681,8 @@ class ScanDocument {
         markupUnlocked: j['markupUnlocked'] as bool? ?? false,
         translateUnlocked: j['translateUnlocked'] as bool? ?? false,
         stamps: j['stamps'] == null ? const Stamps() : Stamps.fromJson(j['stamps'] as Map<String, dynamic>),
+        // Until version 0.8.1, only the name told.
+        isCard: j['isCard'] as bool? ?? (j['name'] as String).startsWith(RegExp(r'ID card \d{4}-')),
         lock: j['lock'] == null ? null : DocumentLock.fromJson(j['lock'] as Map<String, dynamic>),
         folder: j['folder'] as String?,
         deletedAt: j['deletedAt'] == null ? null : DateTime.parse(j['deletedAt'] as String),
