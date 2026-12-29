@@ -16,6 +16,9 @@ val builtFor = (findProperty("target-platform") as String?)?.split(",")?.mapNotN
     mapOf("android-arm" to "armeabi-v7a", "android-arm64" to "arm64-v8a", "android-x64" to "x86_64")[it]
 }
 
+// The ID of ScanDoc in AdMob, from gradle.properties.
+val adMobAppId = findProperty("adMobAppId") as String
+
 android {
     namespace = "com.scandoc.scandoc"
     compileSdk = flutter.compileSdkVersion
@@ -40,6 +43,7 @@ android {
         // flag during build.
         versionCode = flutter.versionCode
         versionName = flutter.versionName
+        manifestPlaceholders["adMobAppId"] = adMobAppId
         // Packages bring libraries for every kind of device. Where the app itself is missing it can't start, so the
         // others only make the APK larger (41 MB in version 0.5).
         if (!builtFor.isNullOrEmpty()) {

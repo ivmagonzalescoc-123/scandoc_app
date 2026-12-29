@@ -9,7 +9,6 @@ import '../screens/document_screen.dart';
 import '../screens/documents_tab.dart';
 import '../services/scanner.dart';
 import '../state/documents_store.dart';
-import '../state/membership_store.dart';
 import 'common.dart';
 import 'document_actions.dart';
 import 'document_lock_dialogs.dart';
@@ -55,33 +54,22 @@ Future<void> cutPages(BuildContext context, ScanDocument doc, Set<String> ids) a
 }
 
 /// Asks for a filter, and shows what each of them does to the first page. Null
-/// if cancelled, or if it needs Premium.
+/// if cancelled.
 Future<PageFilter?> _chooseFilter(BuildContext context, String title, List<ScanPage> pages) async {
   if (pages.isEmpty) return null;
-  final fullAccess = context.read<MembershipStore>().hasFullAccess;
   final now = {for (final page in pages) page.edits.filter};
-  final filter = await showGlassSheet<PageFilter>(
+  return showGlassSheet<PageFilter>(
     context,
     title: title,
     builder: (sheet) => [
       FilterPicker(
         page: pages.first,
         selected: now.length == 1 ? now.single : null,
-        fullAccess: fullAccess,
         large: true,
         onPick: (filter) => Navigator.pop(sheet, filter),
       ),
     ],
   );
-  if (filter == null || !context.mounted) return null;
-  if (!filter.isFree) {
-    if (!fullAccess) {
-      await requirePremium(context, 'The ${filterLabels[filter]} filter', () {});
-      return null;
-    }
-    context.read<MembershipStore>().notePremiumUse();
-  }
-  return filter;
 }
 
 /// Puts [filters], by the ID of the page, on pages of these documents. Returns
@@ -144,7 +132,6 @@ Future<void> filterPages(BuildContext context, ScanDocument doc, Set<String> ids
 
 /// Scans more pages, or takes them from PDFs.
 Future<void> addPages(BuildContext context, ScanDocument doc) async {
-  final lock = context.read<MembershipStore>().hasFullAccess ? null : const PremiumLock();
   final scan = await showGlassSheet<bool>(
     context,
     title: 'Add pages',
@@ -153,31 +140,31 @@ Future<void> addPages(BuildContext context, ScanDocument doc) async {
         leading: const Icon(Icons.document_scanner_outlined),
         title: const Text('Scan pages'),
         subtitle: const Text('Added at the end'),
-        trailing: lock,
         onTap: () => Navigator.pop(sheet, true),
       ),
       ListTile(
         leading: const Icon(Icons.picture_as_pdf_outlined),
         title: const Text('Add PDFs'),
         subtitle: const Text('Choose the pages and where they go'),
-        trailing: lock,
         onTap: () => Navigator.pop(sheet, false),
       ),
     ],
   );
   if (scan == null || !context.mounted) return;
-  await (scan
-      ? requirePremium(context, 'Adding pages', () => _addScans(context, doc))
-      : requirePremium(context, 'Joining PDFs into one', () => _addPdfs(context, doc)));
+  if (!scan) return _addPdfs(context, doc);
+  final added = await scanMore(context, doc);
+  if (added > 0 && context.mounted) _added(context, added);
 }
 
 void _added(BuildContext context, int pages) =>
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('${countPages(pages)} added')));
 
-Future<void> _addScans(BuildContext context, ScanDocument doc) async {
+/// Opens the scanner at once, and puts the new pages at the end. Returns how
+/// many there are.
+Future<int> scanMore(BuildContext context, ScanDocument doc) async {
   final store = context.read<DocumentsStore>();
   final images = await runScanner(context, ScanMode.batch);
-  if (images.isEmpty || !context.mounted) return;
+  if (images.isEmpty || !context.mounted) return 0;
   try {
     await withPages(
       context,
@@ -186,9 +173,10 @@ Future<void> _addScans(BuildContext context, ScanDocument doc) async {
       (progress) => store.appendScans(doc.id, images, onProgress: progress),
     );
     await cleanScannerCache();
-    if (context.mounted) _added(context, images.length);
+    return images.length;
   } catch (e) {
     if (context.mounted) showMessage(context, 'Could not add the pages', '$e');
+    return 0;
   }
 }
 

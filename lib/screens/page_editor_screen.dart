@@ -54,6 +54,11 @@ class _PageEditorScreenState extends State<PageEditorScreen> with TickerProvider
   /// Progress text while pages are being processed.
   String? _busy;
 
+  /// While the scanner is open for more pages. Leaving now would lose them.
+  bool _scanning = false;
+
+  bool get _idle => _busy == null && !_scanning;
+
   // Slider positions while dragging.
   double? _brightness, _contrast, _sharpness;
 
@@ -150,9 +155,29 @@ class _PageEditorScreenState extends State<PageEditorScreen> with TickerProvider
     _work(ids.length, (progress) => _store.editPages(doc.id, ids, change, onProgress: progress));
   }
 
-  void _filter(ScanDocument doc, ScanPage page, PageFilter filter) {
-    void apply() => _edit(doc, page, (p) => p.edits.withFilter(filter));
-    filter.isFree ? apply() : requirePremium(context, 'The ${filterLabels[filter]} filter', apply);
+  /// Scans more pages into this document, and opens the first of them.
+  Future<void> _scanMore(ScanDocument doc) async {
+    if (!_idle) return;
+    setState(() => _scanning = true);
+    final added = await scanMore(context, doc);
+    if (!mounted) return;
+    setState(() => _scanning = false);
+    if (added == 0) return;
+    // The pager only gets the new pages with the next frame.
+    await WidgetsBinding.instance.endOfFrame;
+    if (mounted) await _jumpTo(math.max(0, (_doc?.pages.length ?? 0) - added));
+  }
+
+  /// Shows a page at once. After pages were added, the pager only finds out how
+  /// far it can go when it moves. Until then it springs back, and reports the
+  /// page that used to be the last one.
+  Future<void> _jumpTo(int index) async {
+    if (!_pager.hasClients) return;
+    _pager.jumpToPage(index);
+    await WidgetsBinding.instance.endOfFrame;
+    if (!mounted || !_pager.hasClients) return;
+    _pager.jumpToPage(index);
+    if (_index != index) setState(() => _index = index);
   }
 
   Future<void> _download(ScanDocument doc, ScanPage page) async {
@@ -309,7 +334,7 @@ class _PageEditorScreenState extends State<PageEditorScreen> with TickerProvider
       _selecting = false;
       _selected.clear();
     });
-    if (_pager.hasClients) _pager.jumpToPage(index);
+    _jumpTo(index);
     // Have the large picture ready, but don't make anyone wait for it.
     await Future.any([
       precacheImage(_picture(doc.pages[index]), context, onError: (_, _) {}),
@@ -365,8 +390,8 @@ class _PageEditorScreenState extends State<PageEditorScreen> with TickerProvider
     final selected = {for (final p in pages) if (_selected.contains(p.id)) p.id};
 
     return PopScope(
-      canPop: _busy == null && !_selecting && !_comparing && (!_overview || _startedWide || pages.isEmpty),
-      onPopInvokedWithResult: (popped, _) => popped || _busy != null ? null : _back(),
+      canPop: _idle && !_selecting && !_comparing && (!_overview || _startedWide || pages.isEmpty),
+      onPopInvokedWithResult: (popped, _) => popped || !_idle ? null : _back(),
       child: Theme(
         data: darkTheme,
         child: Scaffold(
@@ -408,17 +433,17 @@ class _PageEditorScreenState extends State<PageEditorScreen> with TickerProvider
         title: Text('Page ${index + 1} of ${doc.pages.length}'),
         actions: [
           IconButton(
-            onPressed: _busy == null ? _showAll : null,
+            onPressed: _idle ? _showAll : null,
             icon: const Icon(Icons.grid_view_rounded),
             tooltip: 'All pages',
           ),
           IconButton(
-            onPressed: _busy == null ? () => _download(doc, doc.pages[index]) : null,
+            onPressed: _idle ? () => _download(doc, doc.pages[index]) : null,
             icon: const Icon(Icons.download_outlined),
             tooltip: 'Download as picture',
           ),
           TextButton(
-            onPressed: _busy == null ? () => Navigator.of(context).pop() : null,
+            onPressed: _idle ? () => Navigator.of(context).pop() : null,
             child: const Text('Done'),
           ),
         ],
@@ -586,23 +611,27 @@ class _PageEditorScreenState extends State<PageEditorScreen> with TickerProvider
                   ),
                   if (_comparing)
                     PageCompare(page: page, onClose: () => setState(() => _comparing = false))
-                  else if (!page.edits.isNone && _busy == null)
+                  else
                     Positioned(
+                      left: 14,
                       right: 14,
                       bottom: 10,
                       child: FadeTransition(
                         opacity: ReverseAnimation(CurveTween(curve: const Interval(0, 0.5)).animate(_out)),
-                        child: FilledButton.icon(
-                          onPressed: () => setState(() => _comparing = true),
-                          style: FilledButton.styleFrom(
-                            backgroundColor: Colors.black.withValues(alpha: 0.75),
-                            foregroundColor: Colors.white,
-                            minimumSize: const Size(0, 44),
-                            padding: const EdgeInsets.symmetric(horizontal: 16),
-                            side: const BorderSide(color: Colors.white38),
-                          ),
-                          icon: const Icon(Icons.compare, size: 20),
-                          label: const Text('Compare'),
+                        // Below each other if large letters leave no room.
+                        child: Wrap(
+                          alignment: WrapAlignment.spaceBetween,
+                          runSpacing: 8,
+                          children: [
+                            _overPage(
+                              Icons.document_scanner_outlined,
+                              'Scan more',
+                              _idle ? () => _scanMore(doc) : null,
+                              main: true,
+                            ),
+                            if (!page.edits.isNone && _busy == null)
+                              _overPage(Icons.compare, 'Compare', () => setState(() => _comparing = true)),
+                          ],
                         ),
                       ),
                     ),
@@ -626,7 +655,7 @@ class _PageEditorScreenState extends State<PageEditorScreen> with TickerProvider
         FadeTransition(
           opacity: ReverseAnimation(CurveTween(curve: const Interval(0, 0.5)).animate(_out)),
           child: AbsorbPointer(
-            absorbing: _busy != null,
+            absorbing: !_idle,
             child: SafeArea(
               top: false,
               child: Column(
@@ -643,8 +672,7 @@ class _PageEditorScreenState extends State<PageEditorScreen> with TickerProvider
                     FilterPicker(
                       page: page,
                       selected: page.edits.filter,
-                      fullAccess: fullAccess,
-                      onPick: (f) => _filter(doc, page, f),
+                      onPick: (f) => _edit(doc, page, (p) => p.edits.withFilter(f)),
                     ),
                   if (_panel == _Panel.adjust) _adjust(doc, page),
                   _tools(doc, page, fullAccess),
@@ -656,6 +684,23 @@ class _PageEditorScreenState extends State<PageEditorScreen> with TickerProvider
       ],
     );
   }
+
+  /// A button on top of the page, readable on white paper and on dark photos.
+  Widget _overPage(IconData icon, String label, VoidCallback? onTap, {bool main = false}) =>
+      FilledButton.icon(
+        onPressed: onTap,
+        style: FilledButton.styleFrom(
+          backgroundColor: main ? null : Colors.black.withValues(alpha: 0.75),
+          foregroundColor: main ? null : Colors.white,
+          disabledBackgroundColor: Colors.black.withValues(alpha: 0.75),
+          disabledForegroundColor: Colors.white54,
+          minimumSize: const Size(0, 44),
+          padding: const EdgeInsets.symmetric(horizontal: 16),
+          side: main ? null : const BorderSide(color: Colors.white38),
+        ),
+        icon: Icon(icon, size: 20),
+        label: Text(label),
+      );
 
   Widget _pageView(ScanPage page, bool current) => GestureDetector(
         key: ValueKey(page.id),

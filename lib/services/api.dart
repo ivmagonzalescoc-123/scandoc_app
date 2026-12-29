@@ -507,6 +507,14 @@ class Api {
             as Map<String, dynamic>,
       );
 
+  /// The ads that are on.
+  Future<Set<AdKind>> ads(String token) async =>
+      AdKind.on(await _request('GET', '/admin/ads', token: token) as Map<String, dynamic>);
+
+  Future<Set<AdKind>> setAd(String token, AdKind ad, {required bool on}) async => AdKind.on(
+        await _request('PATCH', '/admin/ads/${ad.key}', token: token, body: {'enabled': on}) as Map<String, dynamic>,
+      );
+
   Future<Revenue> revenue(String token) async =>
       Revenue.fromJson(await _request('GET', '/admin/revenue', token: token) as Map<String, dynamic>);
 }

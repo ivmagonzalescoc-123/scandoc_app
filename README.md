@@ -9,11 +9,11 @@ To unlock everything for everyone while testing, run with `--dart-define=FREE_FO
 
 | | Free | Premium |
 |---|:-:|:-:|
-| Single-page and batch scanning | ✓ (50 pages per scan) | ✓ (the limit can be turned off) |
+| Scanning, one page or many at once | ✓ (50 pages per scan) | ✓ (the limit can be turned off) |
 | Automatic edge detection, perspective correction, drag-to-adjust corners while scanning | ✓ | ✓ |
 | Import photos, with the paper found automatically | ✓ | ✓ |
 | Crop, rotate and delete pages | ✓ | ✓ |
-| Filters | Original, B&W | also Magic color, Vivid, Lighten, Grayscale |
+| Every filter | ✓ | ✓ |
 | Scan modes | ID card (one side, or front and back together on one page), receipt, QR codes and barcodes (Android) | also book (split at the fold), whiteboard |
 | Draw, highlight, type and sign on pages | one document per ad watched | ✓ |
 | Compare an edited page with its original | ✓ | ✓ |
@@ -30,14 +30,17 @@ To unlock everything for everyone while testing, run with `--dart-define=FREE_FO
 | Translate the text of a document | one document per ad watched | ✓ |
 | ID photos, several on one sheet to print | | ✓ |
 | Save and share as Word (text to edit, laid out like the scan) or PowerPoint (a picture per slide) | | ✓ |
-| Remove the ScanDoc watermark from one document by watching an ad, no account needed | ✓ | not needed |
+| Export one PDF without the ScanDoc watermark by watching an ad, no account needed | ✓ | not needed |
 | Brightness, contrast and sharpness; one page or all | | ✓ |
 | Reorder pages, cut selected pages into a new document | | ✓ |
 | Import a PDF as a new document | ✓ | ✓ |
-| Join several PDFs and scans into one document, merge documents | | ✓ |
+| Scan more pages into a document, right after a scan or later | ✓ | ✓ |
+| Join several PDFs into one document | ✓ | ✓ |
+| Merge documents of the list into one | ✓ | ✓ |
+| Ad while the app opens ([off for now](#ads)) | ✓ | no ads |
 
-- Ads: [`unity_ads_plugin`](https://pub.dev/packages/unity_ads_plugin), rewarded ads only. An ad is loaded only when
-  someone chooses to watch one (`lib/services/ads.dart`). Unity shows its own privacy prompt where the law requires it.
+- Ads: [`google_mobile_ads`](https://pub.dev/packages/google_mobile_ads) (AdMob), for the ads people choose to watch and the one while the
+  app opens. See [Ads](#ads).
 - Scanning: [`cunning_document_scanner`](https://pub.dev/packages/cunning_document_scanner), which uses ML Kit on
   Android and VisionKit on iOS. On Android the app must not declare the CAMERA
   permission (see `AndroidManifest.xml`); on iOS the plugin asks for it.
@@ -75,7 +78,10 @@ To unlock everything for everyone while testing, run with `--dart-define=FREE_FO
   (`Storage.saveDocuments`), so documents and their lists must never be changed in place. Pictures are opened by the phone itself
   (`openImage` in `storage.dart`), not with Dart, no larger than needed, and never over 16 megapixels: Flutter squeezes a picture that is
   too large for the phone's graphics. The loops in `image_ops.dart` avoid `clamp`, `round` and `min`, which are slow for millions of pixels.
-- A batch scan returns at most 50 pages (`maxBatchPages` in `scanner.dart`). This is an app setting, not a scanner limit.
+- There is one **Scan** button, in the tab bar. The scanner lets people add pages or stop after one, so nobody has to choose before.
+  **Scan more**, on the page that opens after a scan, puts further scans at the end of the same document. It is free, like
+  everything under Add pages.
+- A scan returns at most 50 pages (`maxBatchPages` in `scanner.dart`). This is an app setting, not a scanner limit.
   Premium can turn it off under Settings, after a warning that takes 10 seconds. It is on again after logging out and while there is
   no Premium. A document can have any number of pages.
 
@@ -185,11 +191,13 @@ from the page images. The user is told when this happens.
 
 ## The home page and the opening
 
-- **The clip** on the home page (`home_clip.dart`) is an animated WebP with a see-through background, made from `design/home-scan.webm`.
+- **The clip** on the home page (`home_clip.dart`) is an animated WebP with a see-through background: a sheet of paper is scanned, gets
+  more pages, and becomes the icon. It is a 3D scene (`design/home-clip/scene.html`, with three.js) without people or a phone.
   The words in it are written by the app, so they are sharp and can be changed. It plays three times, only while it is in view and
   nobody scrolls, and is decoded in the background. On phones that are too slow for it, and for people who turned animations off, it is a
-  picture. To convert a changed clip (needs Python with NumPy and Pillow, about 4 minutes):
-  `python design/convert_clip.py path/to/ffmpeg design/home-scan.webm assets/home`. It prints the times for the words in `home_clip.dart`.
+  picture. After changing the scene, draw it with `node design/home-clip/render.mjs path/to/chrome some/empty/folder` (about 2 minutes, 130 MB)
+  and convert it with `python design/convert_clip.py some/empty/folder assets/home` (needs NumPy and Pillow). The times of the words in
+  `home_clip.dart` are the times in the scene.
 - **The opening** (`opening_screen.dart`) is the page of the icon, with the scan line running down it while ScanDoc loads. Before
   Flutter can draw, Android shows the same page. So it is drawn in three places, which have to stay the same: `opening_screen.dart`, and
   `splash_page.xml` (up to Android 11) and `splash_icon.xml` (from Android 12) in `android/app/src/main/res/drawable`.
@@ -270,6 +278,25 @@ dates, or those who used ScanDoc in the last 7 days, 30 days or year. It ends on
 accounts it is for before it starts. People see it under Profile and Premium; those without an account are told to make one. The API works
 out who has it, see `../scandoc-api/README.md`.
 
+### Ads
+
+Under Admin > Ads, admins turn each kind of ad on and off. The switches are in the API's table `ad_switches`, and phones get them with the
+news. Premium and staff never see an ad. The code is in `lib/services/ads.dart`.
+
+| Ad | On | Off |
+|---|---|---|
+| Opening ad (off at first) | a full ad with "Continue to app" above it, while ScanDoc loads | the app opens without an ad |
+| Remove the ScanDoc watermark | one ad for one PDF | only with Premium |
+| Draw and sign | one ad for each document | only with Premium |
+| Translate | one ad for each document | only with Premium |
+
+- **The opening ad** is an "App open" ad in AdMob, the others are "Rewarded" ads. Google draws "Continue to app" itself, and
+  [wants the ad over the loading screen](https://support.google.com/admob/answer/9341964?hl=en), not over an app that is already in use. So
+  ScanDoc waits at most 4 seconds for it, and opens without one after that, and also without internet. It isn't shown before the
+  introduction, or before someone has agreed to the terms. The phone uses the switch it heard of last, so a change starts the time after.
+- **The watermark comes back after one export** (`countExport` in `document_actions.dart`): one PDF that was saved or shared, or one time
+  that the print window opened. Cancelling doesn't use it up. Copies, cut pages and merged documents start with a watermark.
+
 ### Announcements
 
 Under Admin > Announce, admins and moderators can:
@@ -320,7 +347,7 @@ flutter test
 ```
 lib/
   main.dart                    App start: loads documents and cached account, theme
-  config.dart                  API address, Unity Ads IDs
+  config.dart                  API address, AdMob's ad IDs, and test or real ads
   theme.dart                   Colours, type and glass style
   terms.dart                   Terms and Privacy Policy, and their version
   checks.dart                  What is wrong with a name, email, password or link
@@ -346,7 +373,7 @@ lib/
     page_ink.dart              What is drawn on a page, without its shadows
     scan_layout.dart, font_widths.dart  The layout itself, and the letter widths of four fonts
     exporter.dart              Save / share PDFs, Word, PowerPoint, pictures and ZIP files, and print
-    ads.dart                   Rewarded ads
+    ads.dart                   Ads that people choose to watch, and the one while the app opens
     device.dart                What the phone tells the API about itself
     phone.dart, countries.dart Mobile numbers, and every country's calling code and length
     storage.dart               App storage for page images and the document list
@@ -354,19 +381,31 @@ lib/
   state/
     documents_store.dart       Scan, append, cut, merge, remove, rotate, reorder (saved to disk), lock and open, folders, trash
     membership_store.dart      Account session, offline cache, premium gating
-    news_store.dart            Prices, notifications, memos, promotion pictures and new versions
+    news_store.dart            Prices, notifications, memos, promotion pictures, new versions, and which ads are on
   screens/                     Introduction, documents, document editor, inbox, profile, settings, password, login, upgrade
-  screens/admin/               Users, subscriptions, vouchers, activity, announcements and revenue, for staff
+  screens/admin/               Users, subscriptions, vouchers, activity, announcements, ads and revenue, for staff
   widgets/                     Glass surfaces and tab bar, actions for one and for several documents, paper preview
 design/                        What the clip on the home page is made from; not part of the app
 ```
 
 ## Before release
 
-- **Set up Unity Ads.** Put your Game IDs in `lib/config.dart` and check that the ad unit names match the dashboard. Debug
-  builds always show test ads; release builds show real ones, and offer no ads without a Game ID.
-  **For a beta, add `--dart-define=UNITY_TEST_MODE=true`.** Unity's terms forbid real ads for beta testers, and
-  [its fraud system can disable the project](https://docs.unity.com/ads/en-us/manual/FAQ).
+- **Set up AdMob.** Every build shows Google's test ads, unless it is a release build with `--dart-define=REAL_ADS=true`. Don't use that before
+  the launch: tapping your own real ads can get the account blocked.
+  1. [Sign up](https://support.google.com/admob/answer/7356219?hl=en) at [admob.google.com](https://admob.google.com). The country can't be
+     changed later. The account shows no real ads until the payment details are filled in and checked.
+  2. [Add the app](https://support.google.com/admob/answer/9989980?hl=en): Apps > Add app > Android, and **No** while it isn't in a store.
+  3. Make two ad units for it: a **Rewarded** one (amount 1, item "document") and an **App open** one. How often one person sees the second
+     can be limited under Advanced settings > Frequency capping.
+  4. Put the app's ID (with `~`) in `android/gradle.properties` (`adMobAppId`), and for iOS in `ios/Runner/Info.plist`. Put the IDs of the two ad
+     units (with `/`) in `lib/config.dart`. Without one, builds with real ads don't have that ad.
+  5. Once ScanDoc is in a store that AdMob supports, link it there. Those are Google Play, the App Store, Amazon Appstore, OPPO App Market,
+     Samsung Galaxy Store, VIVO App Store and Xiaomi GetApps. Google [then checks the app](https://support.google.com/admob/answer/10564477?hl=en),
+     usually in 2 to 3 days. Until then it gives few ads.
+  6. For Google Play and the App Store, AdMob also wants an [`app-ads.txt`](https://support.google.com/admob/answer/9363762?hl=en) on the
+     developer's website.
+  7. Google wants a consent form for people in Europe. ScanDoc doesn't have that yet.
+  8. Build with `REAL_ADS=true`, and turn on the opening ad under Admin > Ads.
 - **Premium is sold with vouchers.** The voucher sheet shows who to contact (`developerName` and `developerFacebook` in
   `lib/config.dart`); staff create the codes under Admin. The full prices are in the API's `config/membership.php`, with a
   copy in `PlanPrice` (`lib/models.dart`) for phones that were never online. App stores generally

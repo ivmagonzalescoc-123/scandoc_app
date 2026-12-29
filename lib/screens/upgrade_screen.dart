@@ -17,26 +17,25 @@ const _plans = [
 ];
 
 const _features = [
-  ('Single and batch scanning', true),
+  ('Scan one page or many, and add more later', true),
   ('Automatic edge detection', true),
   ('Crop, rotate and delete pages', true),
-  ('Black and white filter', true),
+  ('Every filter', true),
   ('ID card, receipt and QR code scanning', true),
-  ('Import a PDF', true),
+  ('Import PDFs, and join them into one', true),
+  ('Merge documents', true),
   ('Download and share as pictures', true),
   ('PDFs with searchable text', true),
   ('PDF with a password', true),
   ('Your own watermark and page numbers', true),
-  ('No ScanDoc watermark, without ads', false),
+  ('No ads, and no ScanDoc watermark', false),
   ('Save as Word and PowerPoint', false),
   ('Draw, highlight, type and sign without ads', false),
   ('Translate pages without ads', false),
   ('ID photo maker', false),
-  ('Magic color, Vivid, Lighten and Grayscale', false),
   ('Book and whiteboard scanning', false),
   ('Brightness, contrast and sharpness', false),
   ('Reorder pages, cut into a new document', false),
-  ('Join several PDFs and scans into one', false),
 ];
 
 class UpgradeScreen extends StatefulWidget {

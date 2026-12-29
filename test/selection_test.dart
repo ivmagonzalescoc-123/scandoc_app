@@ -82,7 +82,10 @@ void main() {
       expect([for (final p in merged.pages) p.rotation], [0, 90, 0]);
       expect({for (final d in store.documents) for (final p in d.pages) p.id}, hasLength(9));
       expect((merged.pageSize, merged.stamps.watermark!.text), (PageSizeKey.letter, 'Draft'));
-      expect(merged.watermarkRemoved, isFalse, reason: 'an ad was watched for one of them only');
+      final copy = (await store.copyToFolder([b.id], 'Work')).single;
+      expect([merged.watermarkRemoved, copy.watermarkRemoved], [false, false], reason: 'one ad is for one export');
+      expect(store.byId(b.id)!.watermarkRemoved, isTrue);
+      await store.deleteDocuments({copy.id});
       expect(merged.name, startsWith('Merged 20'));
       expect([for (final d in store.documents) d.id], [merged.id, c.id, b.id, a.id]);
 
@@ -483,17 +486,40 @@ void main() {
       expect(Directory('${root.path}/cache/exports').listSync(), isEmpty);
     });
 
-    testWidgets('merges them in the order someone chooses, with Premium', (tester) async {
-      await pump(tester, {'Rent': 1, 'Contract': 2, 'Diploma': 3});
-      await hold(tester, 'Rent');
-      await tap(tester, find.text('Diploma'));
-      await tap(tester, tool('Merge'));
-      expect(find.text('Premium feature'), findsOneWidget);
-      await tap(tester, find.text('Not now'));
-      expect(find.text('2 selected'), findsOneWidget);
-      await tester.pumpWidget(const SizedBox());
+    testWidgets('an ad is for one export, once it was really saved or shared', (tester) async {
+      await pump(tester, {'Rent': 1, 'Contract': 1});
+      bool clean() => store.byId(docs.first.id)!.watermarkRemoved;
+      Future<void> share(Finder what) async {
+        shared.clear();
+        await tap(tester, tool('Share'));
+        await tap(tester, what);
+        // Selecting ends by itself, unless they changed their mind.
+        await until(tester, () => shared.isNotEmpty && (shareResult.isEmpty || shows('Recent documents')));
+      }
 
-      await pump(tester, {'Rent': 1, 'Contract': 2, 'Diploma': 3}, premium: true);
+      await finish(tester, () => store.removeWatermark(docs.first.id));
+      await hold(tester, 'Rent');
+      shareResult = '';
+      await share(find.text('PDF').last);
+      expect(clean(), isTrue, reason: 'they changed their mind');
+
+      shareResult = 'com.example.mail';
+      await share(find.text('Pictures'));
+      expect(clean(), isTrue, reason: 'pictures never have the watermark');
+
+      await hold(tester, 'Rent');
+      await share(find.text('PDF').last);
+      await until(tester, () => !clean());
+
+      await finish(tester, () => store.removeWatermark(docs.first.id));
+      await hold(tester, 'Rent');
+      await tap(tester, tool('Save'));
+      await tap(tester, find.text('PDF').last);
+      await until(tester, () => downloads.isNotEmpty && !clean());
+    });
+
+    testWidgets('merges them in the order someone chooses, for free', (tester) async {
+      await pump(tester, {'Rent': 1, 'Contract': 2, 'Diploma': 3});
       List<String> order() {
         final names = [for (final doc in docs) doc.name];
         return names..sort((a, b) => tester.getTopLeft(find.text(a)).dy.compareTo(tester.getTopLeft(find.text(b)).dy));

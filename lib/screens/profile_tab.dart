@@ -249,8 +249,8 @@ class _ProfileTabState extends State<ProfileTab> {
                         Text('Free plan', style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700)),
                         const SizedBox(height: 6),
                         Text(
-                          'PDFs have a small watermark, which you can remove from a document by watching an ad. '
-                          'Premium adds every filter, reordering pages and joining PDFs into one.',
+                          'PDFs have a small watermark. Premium removes it from all of them, and adds Word and '
+                          'PowerPoint, reordering pages and more.',
                           style: TextStyle(color: muted, height: 1.4),
                         ),
                         const SizedBox(height: 16),

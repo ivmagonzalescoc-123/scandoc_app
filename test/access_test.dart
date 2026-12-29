@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
@@ -26,13 +27,17 @@ class _MemoryStorage extends Storage {
 }
 
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
   late DocumentsStore store;
 
-  Future<void> pump(WidgetTester tester, Widget screen) async {
+  /// [ads] is what the server said about them the last time, if anything.
+  Future<void> pump(WidgetTester tester, Widget screen, {Map<String, bool>? ads}) async {
     tester.view.physicalSize = const Size(1080, 2400);
     tester.view.devicePixelRatio = 3;
     addTearDown(tester.view.reset);
-    SharedPreferences.setMockInitialValues({});
+    SharedPreferences.setMockInitialValues({
+      if (ads != null) 'scandoc.news': jsonEncode({'memos': <Object>[], 'banners': <Object>[], 'ads': ads}),
+    });
     final prefs = await SharedPreferences.getInstance();
     final page = ScanPage(id: 'p', file: 'pages/p.png', width: 100, height: 140);
     final now = DateTime(2026);
@@ -54,19 +59,15 @@ void main() {
     expect(find.text('Remove ScanDoc watermark'), freeForAll ? findsNothing : findsOneWidget);
     expect(find.text('Save pictures'), findsOneWidget);
 
-    // Joining PDFs is for Premium.
-    if (!freeForAll) {
-      // Clear of the bar at the bottom.
-      await tester.drag(find.byType(CustomScrollView), const Offset(0, -300));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('Add pages'));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('Add PDFs'));
-      await tester.pumpAndSettle();
-      expect(find.text('Premium feature'), findsOneWidget);
-      await tester.tap(find.text('Not now'));
-      await tester.pumpAndSettle();
-    }
+    // Scanning more and joining PDFs are free. The button is in view without
+    // scrolling.
+    await tester.tap(find.text('Add pages'));
+    await tester.pumpAndSettle();
+    expect(find.text('Scan pages'), findsOneWidget);
+    expect(find.text('Add PDFs'), findsOneWidget);
+    expect(find.descendant(of: find.byType(BottomSheet), matching: find.byIcon(Icons.lock)), findsNothing);
+    await tester.tapAt(const Offset(10, 10));
+    await tester.pumpAndSettle();
 
     await tester.tap(find.text('Edit'));
     await tester.pumpAndSettle();
@@ -103,19 +104,66 @@ void main() {
     }
   });
 
-  testWidgets('only the free filters work without Premium', (tester) async {
+  testWidgets('every filter is free', (tester) async {
     await pump(tester, const PageEditorScreen(docId: 'd', pageId: 'p', select: true));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Filter'));
     await tester.pumpAndSettle();
-    expect(find.descendant(of: find.byType(BottomSheet), matching: find.byIcon(Icons.lock)), findsNWidgets(4));
-    await tester.tap(find.text('Vivid'));
+    expect(find.text('Vivid'), findsOneWidget);
+    expect(find.descendant(of: find.byType(BottomSheet), matching: find.byIcon(Icons.lock)), findsNothing);
+  });
+
+  testWidgets('without the ad, Premium is the only way', (tester) async {
+    await pump(tester, const DocumentScreen(docId: 'd'), ads: {'watermark': false, 'markup': true, 'translate': false});
+    await tester.tap(find.text('Remove ScanDoc watermark'));
     await tester.pumpAndSettle();
-    expect(find.text('Premium feature'), findsOneWidget);
-    expect(store.byId('d')!.pages.single.edits.isNone, isTrue);
+    expect(find.text('Get Premium'), findsOneWidget);
+    expect(find.text('Watch a short ad'), findsNothing);
+    await tester.tapAt(const Offset(10, 10));
+    await tester.pumpAndSettle();
+
+    // Each ad has its own switch.
+    await tester.tap(find.text('Sign'));
+    await tester.pumpAndSettle();
+    expect(find.text('Get Premium'), findsOneWidget);
+    expect(find.text('Watch a short ad'), findsOneWidget);
   }, skip: freeForAll);
 
-  testWidgets('an ad removes the watermark from one document, if watched to the end', (tester) async {
+  test('the opening ad is only for people without Premium, and off until an admin turns it on', () async {
+    Future<bool> shows(Map<String, bool>? ads, {String plan = 'free', String role = 'user', bool agreed = true}) async {
+      SharedPreferences.setMockInitialValues({
+        if (ads != null) 'scandoc.news': jsonEncode({'memos': <Object>[], 'banners': <Object>[], 'ads': ads}),
+      });
+      final prefs = await SharedPreferences.getInstance();
+      final user = ApiUser.fromJson({
+        'id': 1,
+        'name': 'Ana',
+        'email': 'ana@example.com',
+        'role': role,
+        'terms_accepted': agreed,
+        'membership': {'plan': plan, 'period': plan == 'free' ? null : 'permanent', 'expires_at': null},
+      });
+      final membership = MembershipStore(Api(), prefs, null, user, null);
+      final news = NewsStore(membership, prefs);
+      addTearDown(membership.dispose);
+      return news.opensWithAd;
+    }
+
+    expect(await shows(null), isFalse);
+    expect(await shows({'app_open': false}), isFalse);
+    expect(await shows({'app_open': true}), isTrue);
+    expect(await shows({'app_open': true}, plan: 'premium'), isFalse);
+    expect(await shows({'app_open': true}, role: 'moderator'), isFalse);
+    expect(await shows({'app_open': true}, agreed: false), isFalse);
+  }, skip: freeForAll);
+
+  test('the app opens when the opening ad fails', () async {
+    addTearDown(() => OpeningAd.player = () async {});
+    OpeningAd.player = () async => throw StateError('no internet');
+    await expectLater(OpeningAd.show(), completes);
+  });
+
+  testWidgets('an ad removes the watermark from one export, if watched to the end', (tester) async {
     await pump(tester, const DocumentScreen(docId: 'd'));
     Future<void> watch(Future<bool> Function() ad) async {
       RewardedAds.player = ad;
@@ -138,6 +186,10 @@ void main() {
     expect(doc.watermarkRemoved, isTrue);
     expect(ScanDocument.fromJson(doc.toJson()).watermarkRemoved, isTrue);
     expect(find.text('Remove ScanDoc watermark'), findsNothing);
+    // After that export it is back.
+    await store.restoreWatermark({'d'});
+    await tester.pump();
+    expect(find.text('Remove ScanDoc watermark'), findsOneWidget);
   }, skip: freeForAll);
 
   testWidgets('upgrade prompts', (tester) async {

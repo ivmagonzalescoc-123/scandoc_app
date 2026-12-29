@@ -18,6 +18,7 @@ import 'package:scandoc/services/marks.dart';
 import 'package:scandoc/services/storage.dart';
 import 'package:scandoc/state/documents_store.dart';
 import 'package:scandoc/state/membership_store.dart';
+import 'package:scandoc/state/news_store.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 const _pen = Mark(type: MarkType.pen, color: 0xFFFF0000, size: 0.05, strokes: [[0.1, 0.5, 0.9, 0.5]]);
@@ -424,6 +425,7 @@ void main() {
       providers: [
         ChangeNotifierProvider.value(value: store),
         ChangeNotifierProvider(create: (_) => MembershipStore(Api(), prefs, null, null, null)),
+        ChangeNotifierProvider(create: (c) => NewsStore(c.read<MembershipStore>(), prefs)),
       ],
       child: const MaterialApp(home: PageEditorScreen(docId: 'd')),
     ));

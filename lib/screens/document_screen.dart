@@ -201,9 +201,16 @@ class _DocumentScreenState extends State<DocumentScreen> {
                         style: TextStyle(color: muted),
                       ),
                     ),
+                    const SizedBox(width: 8),
+                    TextButton.icon(
+                      // Low, so that the paper size below the page stays above the bar.
+                      style: TextButton.styleFrom(visualDensity: VisualDensity.compact),
+                      onPressed: () => addPages(context, doc),
+                      icon: const Icon(Icons.add, size: 20),
+                      label: const Text('Add pages'),
+                    ),
                   ],
                 ),
-                const SizedBox(height: 16),
 
                 // The pages on their paper, exactly as they will be exported.
                 if (pages.isNotEmpty) ...[
@@ -270,14 +277,7 @@ class _DocumentScreenState extends State<DocumentScreen> {
                     ),
                   ),
                 const SizedBox(height: 20),
-                SectionTitle(
-                  'Pages',
-                  trailing: TextButton.icon(
-                    onPressed: () => addPages(context, doc),
-                    icon: const Icon(Icons.add, size: 20),
-                    label: _locked('Add pages', fullAccess),
-                  ),
-                ),
+                if (pages.isNotEmpty) const SectionTitle('Pages'),
                 if (pages.length > 1)
                   Padding(
                     padding: const EdgeInsets.only(bottom: 8),

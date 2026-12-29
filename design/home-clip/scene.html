@@ -1,0 +1,375 @@
+<!doctype html>
+<!--
+  The clip on ScanDoc's home page, as a 3D scene: a sheet of paper is found, scanned,
+  joined by more pages, and becomes the app icon. render.mjs draws it.
+
+  Everything follows from the time alone, so any picture can be drawn on its own, and the
+  last one is the same as the first. The words beside it are written by the app
+  (lib/widgets/home_clip.dart), and need the right 40% of the picture to stay empty.
+-->
+<meta charset="utf-8">
+<style>
+  @font-face { font-family: Figtree; src: url(../../assets/fonts/Figtree.ttf); font-weight: 300 900 }
+  @font-face { font-family: Poppins; src: url(../../assets/fonts/Poppins-Bold.ttf); font-weight: 700 }
+  body { margin: 0; background: linear-gradient(26deg, #0b1e4a, #0a6c96 62%, #05a5d1) }
+  canvas { display: block; width: 960px; height: 540px }
+</style>
+<script type="importmap">
+  { "imports": { "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.min.js" } }
+</script>
+<script type="module">
+import * as THREE from 'three';
+
+const NAVY = '#0b1e4a', TIDE = '#0a6c96', BEAM = '#00c8f5', GLOW = '#7df3ff', PAPER = '#f7fafc', GREEN = '#1fbf5f';
+const W = 1.8, H = 1.8 * 112 / 88; // The page of the icon has the same shape.
+const LENGTH = 12.4;
+
+// ---- Time -------------------------------------------------------------------
+const clamp = (v, a = 0, b = 1) => Math.min(b, Math.max(a, v)), mix = (a, b, k) => a + (b - a) * k;
+const E = {
+  io: k => k < .5 ? 4 * k ** 3 : 1 - (-2 * k + 2) ** 3 / 2,
+  sine: k => .5 - Math.cos(Math.PI * k) / 2,
+  out: k => 1 - (1 - k) ** 3,
+  back: k => 1 + 2.1 * (k - 1) ** 3 + 1.1 * (k - 1) ** 2,
+  lin: k => k,
+};
+const run = (t, from, to, ease = E.io) => ease(clamp((t - from) / (to - from)));
+/** Where something is at [t], from a list of [time, values, how it gets there]. */
+function along(t, keys) {
+  let i = 1;
+  while (i < keys.length - 1 && t > keys[i][0]) i++;
+  const [a, from] = keys[i - 1], [b, to, ease = E.io] = keys[i], k = run(t, a, b, ease);
+  return from.map((v, n) => mix(v, to[n], k));
+}
+
+// ---- What is on the paper ---------------------------------------------------
+await Promise.all(['700 60px Figtree', '400 30px Figtree', '700 60px Poppins'].map(f => document.fonts.load(f)));
+const TW = 1056, TH = 1344;
+function picture(w, h, draw) {
+  const c = document.createElement('canvas'); c.width = w; c.height = h; draw(c.getContext('2d'), w, h);
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8;
+  return t;
+}
+function words(g, text, x, y, size, color = '#33425f', weight = 400, font = 'Figtree') {
+  g.font = `${weight} ${size}px ${font}`; g.fillStyle = color; g.textBaseline = 'top';
+  for (const line of [].concat(text)) { g.fillText(line, x, y); y += size * 1.42; }
+}
+function bars(g, x, y, w, count, last = .6) {
+  g.fillStyle = '#b4c1d0';
+  for (let i = 0; i < count; i++) { g.beginPath(); g.roundRect(x, y + i * 36, i === count - 1 ? w * last : w, 13, 6); g.fill(); }
+}
+const round = (g, x, y, w, h, r, fill) => { g.fillStyle = fill; g.beginPath(); g.roundRect(x, y, w, h, r); g.fill(); };
+const sheet = draw => (g, w, h) => { g.fillStyle = PAPER; g.fillRect(0, 0, w, h); draw(g); };
+
+const report = sheet(g => {
+  round(g, 0, 0, TW, 196, 0, NAVY);
+  g.beginPath(); g.arc(138, 98, 46, 0, 7); g.fillStyle = BEAM; g.fill();
+  words(g, 'Project plan', 216, 58, 70, '#fff', 700);
+  words(g, 'Community garden', 92, 256, 58, NAVY, 700);
+  bars(g, 92, 356, 872, 4);
+  round(g, 92, 536, 872, 372, 26, '#e6f1f8');
+  [.42, .6, .5, .78, .68, .95].forEach((v, i) => round(g, 150 + i * 130, 868 - v * 280, 84, v * 280, 14, i % 2 ? BEAM : TIDE));
+  bars(g, 92, 962, 872, 3, .45);
+  g.strokeStyle = '#1d4ed8'; g.lineWidth = 9; g.lineCap = g.lineJoin = 'round';
+  g.beginPath(); g.moveTo(610, 1206); g.bezierCurveTo(660, 1080, 706, 1090, 680, 1176);
+  g.bezierCurveTo(664, 1232, 716, 1216, 744, 1160); g.bezierCurveTo(740, 1230, 790, 1212, 804, 1164);
+  g.bezierCurveTo(806, 1232, 856, 1204, 930, 1140); g.stroke();
+  g.strokeStyle = '#93a3b8'; g.lineWidth = 4; g.beginPath(); g.moveTo(590, 1246); g.lineTo(964, 1246); g.stroke();
+});
+const table = sheet(g => {
+  words(g, 'Budget', 92, 96, 78, NAVY, 700);
+  round(g, 92, 226, 872, 88, 18, TIDE);
+  for (let i = 0; i < 9; i++) {
+    if (i % 2) round(g, 92, 318 + i * 88, 872, 88, 0, '#e9f3f9');
+    g.fillStyle = '#9aabbd'; g.beginPath(); g.roundRect(126, 354 + i * 88, 250 + (i * 83) % 190, 16, 8); g.fill();
+    g.fillStyle = '#5d7391'; g.beginPath(); g.roundRect(800 - (i * 37) % 60, 354 + i * 88, 126 + (i * 37) % 60, 16, 8); g.fill();
+  }
+  round(g, 640, 1158, 324, 84, 18, BEAM);
+});
+const photo = sheet(g => {
+  words(g, 'Field notes', 92, 96, 78, NAVY, 700);
+  g.save(); g.beginPath(); g.roundRect(92, 226, 872, 540, 30); g.clip();
+  const sky = g.createLinearGradient(0, 226, 0, 766); sky.addColorStop(0, '#5cc9f2'); sky.addColorStop(1, '#e8f8ff');
+  g.fillStyle = sky; g.fillRect(92, 226, 872, 540);
+  g.fillStyle = '#ffd35c'; g.beginPath(); g.arc(760, 366, 62, 0, 7); g.fill();
+  for (const [color, points] of [['#2f8f83', [92, 640, 330, 400, 560, 640, 720, 500, 964, 680]], ['#16695f', [92, 720, 420, 560, 700, 720, 964, 610]]]) {
+    g.fillStyle = color; g.beginPath(); g.moveTo(92, 766);
+    for (let i = 0; i < points.length; i += 2) g.lineTo(points[i], points[i + 1]);
+    g.lineTo(964, 766); g.fill();
+  }
+  g.restore(); bars(g, 92, 826, 872, 9, .5);
+});
+/** The same sheet as a camera sees it: grey, uneven light, and folded once. */
+const seen = draw => (g, w, h) => {
+  draw(g, w, h);
+  g.fillStyle = 'rgba(142,146,150,.44)'; g.fillRect(0, 0, w, h);
+  const light = g.createLinearGradient(0, 0, w, h);
+  light.addColorStop(0, 'rgba(255,240,214,.26)'); light.addColorStop(.5, 'rgba(120,112,100,.06)'); light.addColorStop(1, 'rgba(22,30,48,.46)');
+  g.fillStyle = light; g.fillRect(0, 0, w, h);
+  for (const [y, color] of [[h / 2 - 5, 'rgba(255,255,255,.34)'], [h / 2 + 3, 'rgba(20,28,44,.26)']]) { g.fillStyle = color; g.fillRect(0, y, w, 8); }
+};
+/** The page of the icon, as in opening_screen.dart. */
+const iconPage = (g, w) => {
+  const s = w / 88; g.scale(s, s); g.fillStyle = PAPER;
+  g.beginPath(); g.moveTo(8, 0); g.lineTo(64, 0); g.lineTo(88, 24); g.lineTo(88, 104); g.arcTo(88, 112, 80, 112, 8);
+  g.lineTo(8, 112); g.arcTo(0, 112, 0, 104, 8); g.lineTo(0, 8); g.arcTo(0, 0, 8, 0, 8); g.fill();
+  g.fillStyle = '#cfdce8'; g.beginPath(); g.moveTo(64, 0); g.lineTo(64, 16); g.arcTo(64, 24, 72, 24, 8); g.lineTo(88, 24); g.fill();
+  for (const [y, l, th] of [[22, 34, 5], [39, 62, 3.6], [47.5, 62, 3.6], [56, 62, 3.6], [64.5, 43, 3.6], [78, 62, 3.6], [86.5, 62, 3.6], [95, 37, 3.6]])
+    round(g, 13, y - th / 2, l, th, th / 2, '#b3c0ce');
+};
+const iconBack = (g, w) => { iconPage(g, w); g.setTransform(1, 0, 0, 1, 0, 0); g.globalCompositeOperation = 'source-in'; g.fillStyle = '#dbe5ee'; g.fillRect(0, 0, w, 9999); };
+
+// ---- The scene --------------------------------------------------------------
+const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, preserveDrawingBuffer: true });
+renderer.setSize(1920, 1080, false); renderer.setClearColor(0, 0);
+document.body.append(renderer.domElement);
+const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(28, 16 / 9, .1, 30);
+camera.position.set(0, 0, 6);
+let order = 0;
+const flat = (map, opts = {}) => new THREE.MeshBasicMaterial({ map, transparent: true, depthWrite: false, side: THREE.DoubleSide, ...opts });
+function plane(w, h, material, parent, x = 0, y = 0, z = 0) {
+  const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), material); m.position.set(x, y, z); parent.add(m); return m;
+}
+const soft = (w, h, blur, color) => picture(w, h, g => { g.filter = `blur(${blur}px)`; g.fillStyle = color; g.fillRect(blur * 2.4, blur * 2.4, w - blur * 4.8, h - blur * 4.8); });
+const shade = soft(440, 560, 26, 'rgba(4,14,40,.62)');
+
+/** Paper that bends, and is grey below the line of light and clear above it. */
+function paper(before, after, back) {
+  const geometry = new THREE.PlaneGeometry(W, H, 36, 46), rest = geometry.attributes.position.array.slice();
+  const material = new THREE.ShaderMaterial({
+    side: THREE.DoubleSide, transparent: true,
+    uniforms: { a: { value: before }, b: { value: after }, c: { value: back || null }, plain: { value: back ? 0 : 1 },
+      line: { value: 0 }, light: { value: 0 }, alpha: { value: 1 }, shine: { value: -1 } },
+    vertexShader: `varying vec2 u; varying vec3 n;
+      void main() { u = uv; n = normalize(normalMatrix * normal); gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.); }`,
+    fragmentShader: `uniform sampler2D a, b, c; uniform float plain, line, light, alpha, shine; varying vec2 u; varying vec3 n;
+      void main() {
+        float down = 1. - u.y, clear = 1. - smoothstep(line - .002, line + .002, down);
+        vec4 color = mix(texture2D(a, u), texture2D(b, u), clear);
+        vec3 m = normalize(n);
+        if (!gl_FrontFacing) { m = -m; color = plain > .5 ? vec4(.70, .77, .83, 1.) : texture2D(c, u); }
+        float lit = dot(m, normalize(vec3(-.45, .75, .8)));
+        color.rgb *= mix(.62 + .46 * lit, .80 + .235 * lit, clear);
+        float d = line - down;
+        vec3 cyan = vec3(0., .58, .92);
+        color.rgb = mix(color.rgb, cyan, light * .5 * smoothstep(.26, 0., d) * step(0., d));
+        color.rgb = mix(color.rgb, vec3(.55, .96, 1.), light * .85 * exp(-abs(d) * 46.));
+        color.rgb += .30 * exp(-pow((u.x + u.y * .5 - shine) * 9., 2.)) * clear;
+        gl_FragColor = vec4(color.rgb, color.a * alpha);
+        #include <colorspace_fragment>
+      }`,
+  });
+  const mesh = new THREE.Mesh(geometry, material);
+  mesh.bend = k => {
+    if (mesh.bent === k) return;
+    mesh.bent = k;
+    const p = geometry.attributes.position;
+    for (let i = 0; i < p.count; i++) {
+      const x = rest[i * 3] / W + .5, y = rest[i * 3 + 1] / H + .5;
+      const corner = Math.max(0, x + (1 - y) - 1.32) ** 2 * 1.7, other = Math.max(0, (1 - x) + y - 1.5) ** 2 * 1.1;
+      p.setZ(i, k * (corner + other + .035 * Math.sin(x * 5 + y * 2.4) + .03 * Math.abs(y - .5)));
+    }
+    p.needsUpdate = true; geometry.computeVertexNormals();
+  };
+  return mesh;
+}
+
+const table3 = new THREE.Group(); scene.add(table3); // Where the paper lies.
+const ground = plane(W * 1.42, H * 1.36, flat(shade), table3, .05, -.07, -.03);
+
+const pages = [[report, true], [table, true], [photo, true]].map(([draw], i) => {
+  const group = new THREE.Group(); scene.add(group);
+  const under = plane(W * 1.17, H * 1.14, flat(shade), group, .02, -.05, -.035);
+  const mesh = paper(picture(TW, TH, seen(draw)), picture(TW, TH, draw)); group.add(mesh);
+  under.renderOrder = 10 - i * 2; mesh.renderOrder = 11 - i * 2;
+  return { group, mesh, under, u: mesh.material.uniforms };
+});
+const icon = paper(picture(TW, TH, iconPage), picture(TW, TH, iconPage), picture(TW, TH, iconBack));
+icon.renderOrder = 12; pages[0].group.add(icon);
+
+// The light: a line on the paper, its glow, and a curtain that stands on it.
+const light = new THREE.Group(); pages[0].group.add(light);
+const fade = (w, h, colors, across) => picture(w, h, g => {
+  const f = across ? g.createLinearGradient(0, 0, w, 0) : g.createRadialGradient(w / 2, w / 2, 0, w / 2, w / 2, w / 2);
+  colors.forEach(([at, c]) => f.addColorStop(at, c));
+  if (!across) g.scale(1, h / w);
+  g.fillStyle = f; g.fillRect(0, 0, w, across ? h : w);
+});
+const glow = plane(W * 1.5, .62, flat(fade(512, 128, [[0, 'rgba(0,200,245,.62)'], [.45, 'rgba(0,200,245,.2)'], [1, 'rgba(0,200,245,0)']])), light, 0, 0, .012);
+const thin = plane(W * 1.28, .034, flat(fade(512, 8, [[0, 'rgba(125,243,255,0)'], [.16, '#b9f9ff'], [.84, '#b9f9ff'], [1, 'rgba(125,243,255,0)']], true)), light, 0, 0, .02);
+const curtain = plane(W * 1.12, .85, flat(picture(256, 256, (g, w, h) => {
+  const up = g.createLinearGradient(0, h, 0, 0); up.addColorStop(0, 'rgba(70,225,255,.62)'); up.addColorStop(.3, 'rgba(0,200,245,.24)'); up.addColorStop(1, 'rgba(0,200,245,0)');
+  g.fillStyle = up; g.fillRect(0, 0, w, h);
+  g.globalCompositeOperation = 'destination-in';
+  const side = g.createLinearGradient(0, 0, w, 0); [[0, 0], [.12, 1], [.88, 1], [1, 0]].forEach(([at, a]) => side.addColorStop(at, `rgba(0,0,0,${a})`));
+  g.fillStyle = side; g.fillRect(0, 0, w, h);
+})), light, 0, 0, .435);
+curtain.rotation.x = Math.PI / 2;
+[glow, thin, curtain].forEach((m, i) => { m.renderOrder = 20 + i; });
+
+// Small lights that come loose where the line passes.
+const dot = fade(64, 64, [[0, 'rgba(215,252,255,1)'], [.3, 'rgba(125,243,255,.85)'], [1, 'rgba(0,200,245,0)']]);
+const random = (n => () => (n = (n * 16807) % 2147483647) / 2147483647)(77);
+const sparks = Array.from({ length: 30 }, (_, i) => {
+  const m = plane(1, 1, flat(dot), pages[0].group); m.renderOrder = 24;
+  return { m, at: (i + random()) / 30, x: (random() - .5) * W * 1.05, dx: (random() - .5) * .5, dy: .1 + random() * .34, dz: .35 + random() * .75, s: .045 + random() * .07 };
+});
+
+// The four corners of the viewfinder, and the line that finds the edges.
+const frame = new THREE.Group(); scene.add(frame);
+const bracket = picture(256, 256, g => { g.strokeStyle = '#fff'; g.lineWidth = 34; g.lineCap = g.lineJoin = 'round'; g.beginPath(); g.moveTo(24, 226); g.lineTo(24, 74); g.arcTo(24, 24, 74, 24, 50); g.lineTo(226, 24); g.stroke(); });
+const corners = [[-1, 1, 0], [1, 1, -1], [1, -1, 2], [-1, -1, 1]].map(([x, y, turn]) => {
+  const m = plane(.36, .36, flat(bracket, { color: '#ffffff' }), frame); m.rotation.z = turn * Math.PI / 2; m.renderOrder = 16;
+  return { m, x, y };
+});
+const edge = new THREE.ShaderMaterial({
+  transparent: true, depthWrite: false, uniforms: { done: { value: 0 }, alpha: { value: 1 } },
+  vertexShader: 'varying vec2 p; void main() { p = position.xy; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.); }',
+  fragmentShader: `uniform float done, alpha; varying vec2 p; const vec2 half_ = vec2(${W / 2}, ${H / 2});
+    void main() {
+      vec2 q = abs(p) - half_; float d = abs(length(max(q, 0.)) + min(max(q.x, q.y), 0.));
+      // How far along the edge, from the top left and the bottom right at once.
+      float whole = 2. * (half_.x + half_.y), way;
+      if (p.x / half_.x + p.y / half_.y > 0. ? q.y > q.x : q.y > q.x) way = p.y > 0. ? p.x + half_.x : half_.x - p.x;
+      else way = p.x > 0. ? 2. * half_.x + half_.y - p.y : 2. * half_.x + half_.y + p.y;
+      float on = smoothstep(done * whole + .01, done * whole - .05, way) * step(.001, done);
+      float a = max(smoothstep(.022, .012, d), .5 * exp(-d * 15.));
+      gl_FragColor = vec4(mix(vec3(0., .58, .92), vec3(.45, .95, 1.), smoothstep(.03, .0, d)), a * on * alpha);
+      #include <colorspace_fragment>
+    }`,
+});
+const found = plane(W + .7, H + .7, edge, pages[0].group, 0, 0, .03); found.renderOrder = 14;
+const knobs = [[-1, 1], [1, 1], [1, -1], [-1, -1]].map(([x, y], i) => {
+  const m = plane(.2, .2, flat(picture(128, 128, g => { g.fillStyle = '#fff'; g.beginPath(); g.arc(64, 64, 58, 0, 7); g.fill(); g.fillStyle = BEAM; g.beginPath(); g.arc(64, 64, 38, 0, 7); g.fill(); })), pages[0].group, x * W / 2, y * H / 2, .04);
+  m.renderOrder = 15; return { m, i };
+});
+
+// A coin that counts the pages, and turns over to a check mark.
+const coin = new THREE.Group(); scene.add(coin);
+const face = (fill, draw) => picture(256, 256, g => {
+  g.fillStyle = '#fff'; g.beginPath(); g.arc(128, 128, 126, 0, 7); g.fill();
+  g.fillStyle = fill; g.beginPath(); g.arc(128, 128, 108, 0, 7); g.fill(); draw(g);
+});
+const number = n => face(BEAM, g => { g.font = '700 142px Poppins'; g.fillStyle = NAVY; g.textAlign = 'center'; g.textBaseline = 'alphabetic'; g.fillText(n, 128, 180); });
+const numbers = ['1', '2', '3'].map(number);
+const tick = face(GREEN, g => { g.strokeStyle = '#fff'; g.lineWidth = 27; g.lineCap = g.lineJoin = 'round'; g.beginPath(); g.moveTo(80, 132); g.lineTo(115, 167); g.lineTo(178, 97); g.stroke(); });
+const rim = new THREE.Mesh(new THREE.CylinderGeometry(.27, .27, .07, 48, 1, true), new THREE.MeshBasicMaterial({ color: '#cfe4ee' }));
+rim.rotation.x = Math.PI / 2; rim.renderOrder = 30; coin.add(rim);
+const front = plane(.54, .54, flat(numbers[0], { side: THREE.FrontSide }), coin, 0, 0, .036), behind = plane(.54, .54, flat(tick, { side: THREE.FrontSide }), coin, 0, 0, -.036);
+behind.rotation.y = Math.PI; front.renderOrder = behind.renderOrder = 31;
+const rings = [0, 1].map(() => { const m = plane(1, 1, flat(picture(512, 512, g => { g.strokeStyle = '#fff'; g.lineWidth = 16; g.beginPath(); g.arc(256, 256, 244, 0, 7); g.stroke(); })), scene); m.renderOrder = 29; return m; });
+
+// The tile of the icon.
+const tile = new THREE.Group(); scene.add(tile);
+const SIDE = 1.86, R = .42;
+const shape = new THREE.Shape(); { const h = SIDE / 2; shape.moveTo(-h + R, -h).lineTo(h - R, -h).absarc(h - R, -h + R, R, -Math.PI / 2, 0).lineTo(h, h - R).absarc(h - R, h - R, R, 0, Math.PI / 2).lineTo(-h + R, h).absarc(-h + R, h - R, R, Math.PI / 2, Math.PI).lineTo(-h, -h + R).absarc(-h + R, -h + R, R, Math.PI, Math.PI * 1.5); }
+const body = new THREE.Mesh(new THREE.ExtrudeGeometry(shape, { depth: .2, bevelEnabled: false, curveSegments: 24 }), new THREE.MeshBasicMaterial({ color: '#0a3f6e', transparent: true }));
+body.position.z = -.2; body.renderOrder = 6;
+const bed = flat(picture(640, 640, (g, w) => {
+  const f = g.createLinearGradient(0, w, w, 0); [[0, '#081636'], [.42, '#0a3a6c'], [.72, '#0884b8'], [1, '#1fd2fb']].forEach(([at, c]) => f.addColorStop(at, c));
+  round(g, 0, 0, w, w, w * R / SIDE, f);
+  g.strokeStyle = 'rgba(255,255,255,.42)'; g.lineWidth = 6; g.beginPath(); g.roundRect(3, 3, w - 6, w - 6, w * R / SIDE); g.stroke();
+}));
+const under = plane(SIDE * 1.32, SIDE * 1.32, flat(soft(480, 480, 40, 'rgba(4,14,40,.6)')), tile, 0, -.1, -.24); under.renderOrder = 5;
+tile.add(body); plane(SIDE, SIDE, bed, tile, 0, 0, .004).renderOrder = 7;
+
+// ---- What happens -----------------------------------------------------------
+const TURN = Math.PI * 2;
+const LYING = [-1.38, -.08, 0, -.84, .1, .37, .88];
+const first = [
+  [1.9, LYING], [2.7, [-1.34, .02, .3, -.34, .56, .07, .93]], [3.95, [-1.34, .02, .3, -.24, .32, .03, .93], E.lin],
+  [4.5, [-1.38, 0, .3, 0, 0, 0, .95], E.back], [4.7, [-1.38, 0, .3, 0, 0, 0, .95]],
+  [5.3, [-1.54, -.03, .34, 0, 0, .13, .82]], [6.7, [-1.54, -.03, .34, 0, 0, .13, .82]],
+  [7.2, [-1.38, 0, .34, 0, 0, 0, .9], E.back], [8.8, [-1.38, 0, .34, 0, 0, 0, .9]],
+  [9.75, [0, .3, .3, 0, TURN, 0, .56]], [11.3, [0, .3, .3, 0, TURN, 0, .56]],
+  [12.2, [LYING[0], LYING[1], LYING[2], LYING[3], LYING[4] + TURN * 2, LYING[5], LYING[6]]],
+];
+const more = [
+  [[4.7, [.2, -.75, -2.4, .5, -1.5, -.7, .7]], [5.35, [-1.21, .01, .22, 0, 0, -.03, .82]], [6.7, [-1.21, .01, .22, 0, 0, -.03, .82]], [7.15, [-1.36, -.02, .27, 0, 0, 0, .9]]],
+  [[5.25, [.5, -.65, -2.4, .5, -1.5, -.8, .7]], [5.9, [-.88, -.04, .1, 0, 0, -.19, .82]], [6.7, [-.88, -.04, .1, 0, 0, -.19, .82]], [7.15, [-1.34, -.04, .2, 0, 0, 0, .9]]],
+];
+const pose = (o, [x, y, z, a, b, c, s]) => { o.position.set(x, y, z); o.rotation.set(a, b, c); o.scale.setScalar(s); };
+const A = new THREE.Quaternion(), B = new THREE.Quaternion();
+
+window.seek = t => {
+  t = t >= LENGTH ? 0 : t;
+  const [one] = pages, at = along(t, first), spin = at[4];
+  pose(one.group, at);
+  // The page changes while only its edge can be seen.
+  const isIcon = t > 8.8 && spin > Math.PI / 2 && spin < Math.PI * 3.5, back = t > 11 && !isIcon;
+  one.mesh.visible = !isIcon; icon.visible = isIcon;
+  one.mesh.bend(t > 11 ? run(t, 11.6, 12.2) : 1 - run(t, .55, 1.15));
+  const scan = run(t, 2.6, 3.95, E.sine);
+  one.u.line.value = back ? -.1 : mix(-.06, 1.06, scan);
+  one.u.light.value = back ? 0 : run(t, 2.5, 2.8) * (1 - run(t, 3.85, 4.05));
+  one.u.shine.value = mix(-.4, 2, run(t, 4.05, 4.7, E.sine));
+  one.under.material.opacity = t > 8.8 ? .7 * run(t, 9.3, 9.75) * (1 - run(t, 11.3, 11.6)) : run(t, 2, 2.7) * run(t, 4.3, 4.9);
+  pose(table3, LYING);
+  const up = t > 11 ? 1 - run(t, 11.8, 12.2) : run(t, 1.9, 2.5);
+  ground.material.opacity = .85 * (1 - up); ground.scale.setScalar(1 + up * .25);
+
+  // Finding the edges.
+  const snap = run(t, .3, .9, E.back), gone = run(t, 1.95, 2.3), again = run(t, 12, 12.4), shown = t > 11 ? again : 1 - gone;
+  A.identity(); B.setFromEuler(new THREE.Euler(LYING[3], LYING[4], LYING[5]));
+  frame.visible = shown > 0;
+  frame.quaternion.copy(A).slerp(B, clamp(snap)); frame.position.set(mix(-1.34, LYING[0], snap), mix(-.02, LYING[1], snap), .06);
+  for (const { m, x, y } of corners) {
+    m.position.set(x * (mix(1.06, W / 2 + .13, snap) - .18), y * (mix(1.1, H / 2 + .13, snap) - .18), 0);
+    m.material.opacity = shown; m.material.color.set('#ffffff').lerp(new THREE.Color(GLOW), clamp(snap) * (t < 11 ? 1 : 0));
+  }
+  edge.uniforms.done.value = t < 11 ? run(t, .75, 1.35, E.sine) : 0; edge.uniforms.alpha.value = 1 - run(t, 2.1, 2.6);
+  found.visible = edge.uniforms.done.value > 0 && edge.uniforms.alpha.value > 0;
+  for (const { m, i } of knobs) {
+    const k = run(t, .7 + (i % 2) * .22, 1.05 + (i % 2) * .22, E.back) * (1 - run(t, 2.05, 2.35));
+    m.visible = t < 11 && k > .01; m.scale.setScalar(k);
+  }
+
+  // Scanning. The line passes over the icon once more at the end.
+  const over = run(t, 9.8, 10.6, E.sine), iconLight = run(t, 9.75, 9.9) * (1 - run(t, 10.5, 10.65));
+  const y = isIcon ? over : one.u.line.value, shining = isIcon ? iconLight : one.u.light.value;
+  icon.material.uniforms.line.value = mix(-.05, 1.05, over); icon.material.uniforms.light.value = iconLight;
+  light.visible = shining > 0; light.position.y = H / 2 - H * (isIcon ? mix(-.05, 1.05, y) : y);
+  for (const [m, a] of [[glow, 1], [thin, 1], [curtain, isIcon ? 0 : 1]]) m.material.opacity = shining * a;
+  for (const { m, at, x, dx, dy, dz, s } of sparks) {
+    const born = 2.65 + 1.2 * at, k = (t - born) / .62;
+    m.visible = k > 0 && k < 1;
+    if (!m.visible) continue;
+    const from = mix(-.06, 1.06, E.sine(clamp((born - 2.6) / 1.35)));
+    m.position.set(x + dx * k, H / 2 - H * from + dy * k, .04 + dz * E.out(k));
+    m.scale.setScalar(s * (1.2 - k * .7)); m.material.opacity = Math.min(1, k * 6) * (1 - k) ** 1.2;
+  }
+
+  // More pages, each scanned on its way.
+  more.forEach((keys, i) => {
+    const p = pages[i + 1], start = keys[0][0]; p.group.visible = t > start && t < 9.05;
+    if (!p.group.visible) return;
+    pose(p.group, along(t, keys)); p.mesh.bend(1 - run(t, start + .1, start + .6));
+    p.u.alpha.value = p.under.material.opacity = run(t, start, start + .2) * (1 - run(t, 8.8, 9.05));
+    p.u.line.value = mix(-.05, 1.05, run(t, start + .2, start + .8, E.sine)); p.u.light.value = 1 - run(t, start + .7, start + .85);
+  });
+
+  // Counting, and done.
+  const n = t < 5.3 ? 0 : t < 5.85 ? 1 : 2, flip = run(t, 7.15, 7.65, E.io);
+  front.material.map = numbers[n]; front.material.needsUpdate = true;
+  const pop = (at, by = .3) => by * Math.sin(Math.PI * run(t, at, at + .26, E.lin));
+  coin.visible = t > 4.55 && t < 9.05;
+  coin.scale.setScalar(Math.max(.001, run(t, 4.55, 4.85, E.back) * (1 - run(t, 8.8, 9.05)) * (1 + pop(5.3) + pop(5.85) + pop(7.5, .35) + .5 * run(t, 7.15, 7.65))));
+  const [cx, cy] = along(t, [[4.7, [-.56, .9]], [5.3, [-.42, .88]], [5.9, [-.05, .84]], [6.7, [-.05, .84]], [7.2, [-.66, -.66]]]);
+  coin.position.set(cx, cy, .75); coin.rotation.set(.0, Math.PI * flip, 0);
+  rings.forEach((m, i) => {
+    const k = run(t, 7.5 + i * .12, 8.15 + i * .12, E.out);
+    m.visible = k > 0 && k < 1; m.position.set(cx, cy, .7); m.scale.setScalar(mix(.6, 1.15 + i * .25, k)); m.material.opacity = .75 * (1 - k);
+  });
+
+  // The icon.
+  const grown = run(t, 9.15, 9.8, E.back) * (1 - run(t, 11.3, 11.75));
+  tile.visible = grown > .01; tile.scale.setScalar(Math.max(.01, grown)); tile.position.set(0, .3, .02); tile.rotation.set(0, (1 - run(t, 9.15, 9.8)) * -.9, 0);
+  for (const m of tile.children) m.material.opacity = (t > 11 ? 1 - run(t, 11.45, 11.75) : 1);
+  renderer.render(scene, camera);
+};
+window.picture = t => { seek(t); return renderer.domElement.toDataURL('image/png').split(',')[1]; };
+window.length_ = LENGTH;
+seek(0);
+window.ready = renderer.getContext().getParameter(renderer.getContext().VERSION);
+if (location.hash === '#play') (function play() { seek(performance.now() / 1000 % LENGTH); requestAnimationFrame(play); })();
+</script>

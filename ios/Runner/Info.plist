@@ -14,10 +14,10 @@
 	<string>ScanDoc saves scanned pages to your photos when you ask it to.</string>
 	<key>SKAdNetworkItems</key>
 	<array>
-		<!-- Unity Ads -->
+		<!-- Google -->
 		<dict>
 			<key>SKAdNetworkIdentifier</key>
-			<string>4dzt52r2t5.skadnetwork</string>
+			<string>cstr6suwn9.skadnetwork</string>
 		</dict>
 	</array>
 	<key>CFBundleExecutable</key>
@@ -59,6 +59,8 @@
 			</array>
 		</dict>
 	</dict>
+	<key>GADApplicationIdentifier</key>
+	<string>ca-app-pub-3940256099942544~1458002511</string>
 	<key>UIApplicationSupportsIndirectInputEvents</key>
 	<true/>
 	<key>UILaunchStoryboardName</key>

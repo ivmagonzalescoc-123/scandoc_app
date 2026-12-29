@@ -59,12 +59,16 @@ void main() {
   late Map<String, dynamic> news;
   late bool offline;
 
+  /// What the server says about the ads.
+  late Map<String, bool> ads;
+
   setUp(() async {
     SharedPreferences.setMockInitialValues({});
     FlutterSecureStorage.setMockInitialValues({});
     prefs = await SharedPreferences.getInstance();
     sent = [];
     offline = false;
+    ads = {'app_open': false, 'watermark': true, 'markup': true, 'translate': true};
     news = {
       'prices': {'monthly': _price(12900), 'yearly': _price(154800)},
       'memos': <Object>[], 'banners': <Object>[], 'release': null,
@@ -99,6 +103,7 @@ void main() {
               'data': [_free()], 'meta': {'current_page': 1, 'last_page': 1, 'total': 1},
             },
           '/admin/free-premium/3' => _free(on: false),
+          _ when path.startsWith('/admin/ads') => ads,
           '/me' => _user(role ?? 'user', id),
           '/auth/login' => {'token': 't', 'user': _user('user', id)},
           _ => <String, Object>{},
@@ -411,6 +416,40 @@ void main() {
       'name': 'Christmas', ...group, 'ends_at': DateTime(now.year, now.month, now.day + 7).toUtc().toIso8601String(),
     });
     expect(start, findsNothing);
+  });
+
+  testWidgets('an admin turns each kind of ad on and off', (tester) async {
+    Future<void> tap(Finder finder) async {
+      await tester.ensureVisible(finder);
+      await tester.pumpAndSettle();
+      await tester.tap(finder);
+      await tester.pumpAndSettle();
+    }
+
+    await open(tester, role: 'moderator');
+    await tap(find.text('Admin'));
+    expect(find.text('Ads'), findsNothing);
+    final store = await open(tester, role: 'admin');
+    expect((store.showsAd(AdKind.appOpen), store.showsAd(AdKind.watermark)), (false, true));
+    await tap(find.text('Admin'));
+    await tap(find.text('Ads'));
+    Finder ad(String title) => find.widgetWithText(SwitchListTile, title);
+    bool on(String title) => tester.widget<SwitchListTile>(ad(title)).value;
+    expect([for (final t in ['Opening ad', 'Remove the ScanDoc watermark', 'Draw and sign', 'Translate']) on(t)],
+        [false, true, true, true]);
+
+    news['ads'] = ads = {...ads, 'app_open': true};
+    await tap(ad('Opening ad'));
+    final change = sent.lastWhere((r) => r.method == 'PATCH');
+    expect((change.url.path.split('/api').last, change.body), ('/admin/ads/app_open', '{"enabled":true}'));
+    expect(on('Opening ad'), isTrue);
+    expect(store.showsAd(AdKind.appOpen), isTrue);
+    expect(store.opensWithAd, isFalse, reason: 'staff have Premium');
+
+    news['ads'] = ads = {...ads, 'watermark': false};
+    await tap(ad('Remove the ScanDoc watermark'));
+    expect(find.text('Off: only with Premium'), findsOneWidget);
+    expect(store.showsAd(AdKind.watermark), isFalse);
   });
 
   testWidgets('free Premium unlocks everything, and newcomers hear about it', (tester) async {

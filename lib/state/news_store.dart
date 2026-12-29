@@ -120,6 +120,14 @@ class NewsStore extends ChangeNotifier {
     await _loadPictures();
   }
 
+  /// Whether an admin turned this ad on. As far as this phone knows: a change
+  /// arrives when ScanDoc is opened with internet.
+  bool showsAd(AdKind ad) => _news.ads.contains(ad);
+
+  /// Whether this person gets the ad while the app opens. Premium has no ads.
+  bool get opensWithAd =>
+      showsAd(AdKind.appOpen) && !_membership.hasFullAccess && !_membership.mustAcceptTerms;
+
   /// What Premium costs this person, by period.
   Map<String, PlanPrice> get prices => _news.prices;
 

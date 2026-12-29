@@ -12,10 +12,7 @@ enum PageFilter {
   enhance,
   vivid,
   lighten,
-  grayscale;
-
-  /// The other filters need Premium.
-  bool get isFree => this == original || this == blackWhite;
+  grayscale,
 }
 
 enum MarkType { pen, highlight, text, signature }
@@ -564,10 +561,11 @@ class ScanDocument {
   final PageSizeKey pageSize;
   final PaperOrientation orientation;
 
-  /// Someone on the Free plan watched an ad for this document.
+  /// Someone on the Free plan watched an ad to export this document once without
+  /// the ScanDoc watermark, and didn't export it yet.
   final bool watermarkRemoved;
 
-  /// The same, to draw on and sign this document.
+  /// Someone watched an ad to draw on and sign this document. That stays.
   final bool markupUnlocked;
 
   /// The same, to translate this document.
@@ -1002,6 +1000,27 @@ class AppRelease {
   final DateTime createdAt;
 }
 
+/// The ads that admins can turn on and off, by their name on the server.
+enum AdKind {
+  /// Over the loading screen, with "Continue to app".
+  appOpen('app_open'),
+
+  // To watch instead of getting Premium.
+  watermark('watermark'),
+  markup('markup'),
+  translate('translate');
+
+  const AdKind(this.key);
+
+  final String key;
+
+  /// Those that are on, from an answer of the server.
+  static Set<AdKind> on(Map<String, dynamic> j) => {for (final ad in values) if (j[ad.key] == true) ad};
+
+  /// Until the server was asked for the first time.
+  static const atFirst = {watermark, markup, translate};
+}
+
 /// Everything staff announced.
 class News {
   const News({
@@ -1011,6 +1030,7 @@ class News {
     this.banners = const [],
     this.release,
     this.freePremium,
+    this.ads = AdKind.atFirst,
   });
 
   factory News.fromJson(Map<String, dynamic> j) => News(
@@ -1026,6 +1046,10 @@ class News {
             ),
           _ => null,
         },
+        ads: switch (j['ads']) {
+          final Map<String, dynamic> ads => AdKind.on(ads),
+          _ => AdKind.atFirst,
+        },
       );
 
   final Map<String, PlanPrice> prices;
@@ -1036,6 +1060,9 @@ class News {
 
   /// What someone gets who makes an account now. Only told without an account.
   final ({String name, DateTime? until})? freePremium;
+
+  /// The ads that are on.
+  final Set<AdKind> ads;
 }
 
 /// 'monthly' -> 'Monthly'.

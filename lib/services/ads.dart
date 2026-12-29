@@ -1,8 +1,7 @@
 import 'dart:async';
 
-import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart';
-import 'package:unity_ads_plugin/unity_ads_plugin.dart';
+import 'package:google_mobile_ads/google_mobile_ads.dart';
 
 import '../config.dart';
 
@@ -18,12 +17,9 @@ class AdUnavailableException implements Exception {
   String toString() => message;
 }
 
-/// Rewarded Unity ads. Nothing is loaded until someone asks to watch one.
-/// Unity asks for privacy consent itself in countries that require it.
+/// Ads that people choose to watch. Nothing is loaded until someone asks for one.
 abstract final class RewardedAds {
-  /// Whether to offer ads. Test builds without a Game ID still do, and say
-  /// what is missing.
-  static bool get offered => unityGameId.isNotEmpty || !kReleaseMode;
+  static bool get offered => rewardedAdUnit.isNotEmpty;
 
   @visibleForTesting
   static Future<bool> Function() player = _play;
@@ -32,61 +28,121 @@ abstract final class RewardedAds {
   static Future<bool> watch() => player();
 
   static Future<bool> _play() async {
-    if (unityGameId.isEmpty) {
-      throw AdUnavailableException('This build has no Unity Game ID. Add yours in lib/config.dart.');
-    }
-    if (!await UnityAds.isInitialized()) {
-      await _wait((done, fail) => UnityAds.init(
-            gameId: unityGameId,
-            testMode: unityTestMode,
-            onComplete: done,
-            onFailed: (error, message) => fail('$error $message'),
-          ));
-    }
-    // An ad that arrives after the wait is kept by Unity for the next try.
-    await _wait((done, fail) => UnityAds.load(
-          placementId: unityRewardedAd,
-          onComplete: (_) => done(),
-          onFailed: (_, error, message) => fail('$error $message'),
-        ));
-
-    final closed = Completer<bool>();
-    void close(bool earned) {
-      if (!closed.isCompleted) closed.complete(earned);
-    }
-
-    // Swiping the ad away in Recent apps closes it without telling anyone.
-    final lifecycle = AppLifecycleListener(
-      onResume: () => Future.delayed(const Duration(seconds: 4), () => close(false)),
+    final ad = await _load<RewardedAd>(
+      (done, fail) => RewardedAd.load(
+        adUnitId: rewardedAdUnit,
+        request: const AdRequest(),
+        rewardedAdLoadCallback: RewardedAdLoadCallback(onAdLoaded: done, onAdFailedToLoad: fail),
+      ),
+      patience: const Duration(seconds: 40),
     );
+    var earned = false;
+    await _show<RewardedAd>(
+      ad,
+      listen: (callback) => ad.fullScreenContentCallback = callback,
+      start: () => ad.show(onUserEarnedReward: (_, _) => earned = true),
+    );
+    return earned;
+  }
+}
+
+/// The ad over the loading screen, with "Continue to app" above it. Google only
+/// allows it there, before people can use the app.
+abstract final class OpeningAd {
+  @visibleForTesting
+  static Future<void> Function() player = _play;
+
+  /// Shows one ad, and waits until it is closed. Without internet, or with any
+  /// other problem, there is none.
+  static Future<void> show() async {
     try {
-      await UnityAds.showVideoAd(
-        placementId: unityRewardedAd,
-        onComplete: (_) => close(true),
-        onSkipped: (_) => close(false),
-        onFailed: (_, error, message) {
-          debugPrint('Unity ad not shown: $error $message');
-          if (!closed.isCompleted) closed.completeError(AdUnavailableException());
-        },
-      );
-      return await closed.future;
-    } finally {
-      lifecycle.dispose();
+      await player();
+    } catch (error) {
+      debugPrint('No opening ad: $error');
     }
   }
 
-  static Future<void> _wait(Future<void> Function(VoidCallback done, void Function(String why) fail) start) async {
-    final result = Completer<void>();
-    unawaited(result.future.catchError((_) {})); // Only the awaited copy below reports it.
-    await start(
-      () {
-        if (!result.isCompleted) result.complete();
-      },
-      (why) {
-        debugPrint('Unity ad not loaded: $why');
-        if (!result.isCompleted) result.completeError(AdUnavailableException());
-      },
+  static Future<void> _play() async {
+    if (openingAdUnit.isEmpty) return;
+    final ad = await _load<AppOpenAd>(
+      (done, fail) => AppOpenAd.load(
+        adUnitId: openingAdUnit,
+        request: const AdRequest(),
+        adLoadCallback: AppOpenAdLoadCallback(onAdLoaded: done, onAdFailedToLoad: fail),
+      ),
+      // ScanDoc doesn't wait longer than this to open.
+      patience: const Duration(seconds: 4),
     );
-    await result.future.timeout(const Duration(seconds: 40), onTimeout: () => throw AdUnavailableException());
+    await _show<AppOpenAd>(ad, listen: (callback) => ad.fullScreenContentCallback = callback, start: ad.show);
+  }
+}
+
+/// Gets an ad from Google. Throws [AdUnavailableException] if there is none, or
+/// if it takes too long.
+Future<T> _load<T extends Ad>(
+  Future<void> Function(void Function(T ad) done, void Function(LoadAdError error) fail) request, {
+  required Duration patience,
+}) {
+  Future<T> load() async {
+    final loaded = Completer<T>();
+    loaded.future.ignore(); // Only the returned copy below reports a problem.
+    await MobileAds.instance.initialize();
+    await request(loaded.complete, (error) {
+      debugPrint('Ad not loaded: $error');
+      loaded.completeError(AdUnavailableException());
+    });
+    return loaded.future;
+  }
+
+  final loading = load();
+  return loading.timeout(patience, onTimeout: () {
+    loading.then((ad) => ad.dispose()).ignore();
+    throw AdUnavailableException();
+  });
+}
+
+/// Shows an ad and waits until it is closed.
+Future<void> _show<T extends Ad>(
+  T ad, {
+  required void Function(FullScreenContentCallback<T> callback) listen,
+  required Future<void> Function() start,
+}) async {
+  // Nobody is looking: they went to another app while it was loading.
+  final state = WidgetsBinding.instance.lifecycleState;
+  if (state != null && state != AppLifecycleState.resumed) {
+    ad.dispose().ignore();
+    throw AdUnavailableException();
+  }
+
+  var shown = false;
+  final closed = Completer<void>();
+  void close() {
+    if (!closed.isCompleted) closed.complete();
+  }
+
+  void fail(Object why) {
+    debugPrint('Ad not shown: $why');
+    if (!closed.isCompleted) closed.completeError(AdUnavailableException());
+  }
+
+  listen(FullScreenContentCallback<T>(
+    onAdShowedFullScreenContent: (_) => shown = true,
+    onAdDismissedFullScreenContent: (_) => close(),
+    onAdFailedToShowFullScreenContent: (_, error) => fail(error),
+  ));
+  // ScanDoc must go on, also if the ad never says that it is over: swiping it
+  // away in Recent apps closes it without telling anyone.
+  final lifecycle = AppLifecycleListener(onResume: () {
+    if (shown) Future.delayed(const Duration(seconds: 3), close);
+  });
+  final guard = Timer(const Duration(seconds: 10), () {
+    if (!shown) fail('it never started');
+  });
+  try {
+    await Future.wait([start(), closed.future], eagerError: true);
+  } finally {
+    guard.cancel();
+    lifecycle.dispose();
+    ad.dispose().ignore();
   }
 }

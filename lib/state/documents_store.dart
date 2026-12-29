@@ -542,6 +542,7 @@ class DocumentsStore extends ChangeNotifier {
       name: '${source.name} (part)',
       createdAt: now,
       pages: source.pages.where((p) => pageIds.contains(p.id)).toList(),
+      watermarkRemoved: false,
     );
     if (_opened[docId] case final opened?) _opened[created.id] = opened;
     await _commit([
@@ -568,7 +569,7 @@ class DocumentsStore extends ChangeNotifier {
       updatedAt: now,
       // The same page can be in two of them, after merging before.
       pages: [for (final d in docs) for (final p in d.pages) p.copyWith(id: newId())],
-      watermarkRemoved: docs.every((d) => d.watermarkRemoved),
+      watermarkRemoved: false,
       markupUnlocked: docs.every((d) => d.markupUnlocked),
       translateUnlocked: docs.every((d) => d.translateUnlocked),
       lock: () => locked?.lock,
@@ -608,8 +609,17 @@ class DocumentsStore extends ChangeNotifier {
   Future<void> setLayout(String docId, {PageSizeKey? pageSize, PaperOrientation? orientation}) =>
       _update(docId, (d) => d.copyWith(pageSize: pageSize, orientation: orientation));
 
-  /// Takes the watermark off this document for good.
-  Future<void> removeWatermark(String docId) => _update(docId, (d) => d.copyWith(watermarkRemoved: true));
+  /// Takes the watermark off the next export of this document. Copies don't get
+  /// that, or one ad would be enough for many exports.
+  Future<void> removeWatermark(String docId) =>
+      _update(docId, (d) => d.copyWith(watermarkRemoved: true, updatedAt: d.updatedAt));
+
+  /// Puts the watermark back after that export.
+  Future<void> restoreWatermark(Set<String> docIds) async {
+    final used = {for (final d in _docs) if (docIds.contains(d.id) && d.watermarkRemoved) d.id};
+    if (used.isEmpty) return;
+    await _updateAll(used, (d) => d.copyWith(watermarkRemoved: false, updatedAt: d.updatedAt));
+  }
 
   /// Lets someone on the Free plan draw on and sign this document.
   Future<void> unlockMarkup(String docId) => _update(docId, (d) => d.copyWith(markupUnlocked: true));
@@ -656,6 +666,7 @@ class DocumentsStore extends ChangeNotifier {
         folder: () => folder,
         createdAt: now,
         updatedAt: now,
+        watermarkRemoved: false,
       ));
     }
     await _commit([...copies, ..._docs]);

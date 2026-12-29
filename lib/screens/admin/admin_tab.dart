@@ -6,6 +6,7 @@ import '../../state/membership_store.dart';
 import '../../widgets/common.dart';
 import 'activity_screen.dart';
 import 'admin_common.dart';
+import 'ads_screen.dart';
 import 'free_premium_screen.dart';
 import 'news_screens.dart';
 import 'revenue_screen.dart';
@@ -81,6 +82,7 @@ class AdminTab extends StatelessWidget {
                       'Turn it on or off for everyone or a group',
                       const FreePremiumScreen(),
                     ),
+                  if (user.isAdmin) link(Icons.smart_display_outlined, 'Ads', 'Turn each kind on or off', const AdsScreen()),
                   if (user.isAdmin) link(Icons.payments_outlined, 'Revenue', 'Admins only', const RevenueScreen()),
                 ],
               ),

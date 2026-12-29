@@ -73,7 +73,7 @@ class SettingsTab extends StatelessWidget {
               ),
               subtitle: Text(
                 limited
-                    ? 'Recommended. A document can still have more pages: scan again with Add pages.'
+                    ? 'Recommended. A document can still have more pages: tap Scan more after a scan.'
                     : 'Off. If your phone gets slow or the app closes during a long scan, turn this on again.',
               ),
             ),
@@ -223,7 +223,7 @@ class _NoLimitDialogState extends State<_NoLimitDialog> {
             ),
           const SizedBox(height: 6),
           const Text(
-            'Safer: scan $maxBatchPages pages, then use Add pages for the next ones. '
+            'Safer: scan $maxBatchPages pages, then tap Scan more for the next ones. '
             'A document can have as many pages as you want.',
           ),
         ],

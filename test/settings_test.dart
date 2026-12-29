@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -22,6 +23,9 @@ import 'package:shared_preferences/shared_preferences.dart';
 class _Scanner extends CunningDocumentScannerPlatform {
   final limits = <int>[];
 
+  /// Keeps the scanner open until this is done.
+  Completer<void>? open;
+
   @override
   Future<void> cleanCache() async {}
 
@@ -34,6 +38,7 @@ class _Scanner extends CunningDocumentScannerPlatform {
     IosScannerOptions? iosScannerOptions,
   }) async {
     limits.add(noOfPages);
+    await open?.future;
     return null;
   }
 }
@@ -112,8 +117,35 @@ void main() {
     await tap(tester, 'Not now');
     expect(limited(tester), isTrue);
     await tap(tester, 'Documents');
-    await tap(tester, 'Batch scan');
+    await tap(tester, 'Scan');
     expect(scanner.limits, [50]);
+  });
+
+  testWidgets('one Scan button in the tab bar, for one page or many', (tester) async {
+    await start(tester);
+    expect(find.text('Single scan'), findsNothing);
+    expect(find.text('Batch scan'), findsNothing);
+    final places = [for (final name in ['Documents', 'Scan', 'Profile', 'Settings']) tester.getCenter(find.text(name)).dx];
+    expect(places, orderedEquals([...places]..sort()));
+
+    // It works from any tab, and shows the documents behind the scanner.
+    await tap(tester, 'Profile');
+    expect(find.text('Recent documents').hitTestable(), findsNothing);
+    scanner.open = Completer();
+    await tester.tap(find.text('Scan'));
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(find.text('Working on your scan…').hitTestable(), findsOneWidget);
+    // A second tap doesn't open a second scanner.
+    await tester.tap(find.text('Scan'), warnIfMissed: false);
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(scanner.limits, [50]);
+
+    scanner.open!.complete();
+    await tester.pumpAndSettle();
+    expect(find.text('Working on your scan…'), findsNothing);
+    scanner.open = null;
+    await tap(tester, 'Scan');
+    expect(scanner.limits, [50, 50]);
   });
 
   testWidgets('turning the limit off takes ten seconds, and applies to the next scan', (tester) async {
@@ -135,9 +167,8 @@ void main() {
     expect(limited(tester), isFalse);
 
     await tap(tester, 'Documents');
-    await tap(tester, 'Batch scan');
-    await tap(tester, 'Single scan');
-    expect(scanner.limits, [1000, 1]);
+    await tap(tester, 'Scan');
+    expect(scanner.limits, [1000]);
 
     // Turning it on again needs no warning.
     await tap(tester, 'Settings');

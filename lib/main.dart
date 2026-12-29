@@ -8,6 +8,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'screens/home_screen.dart';
 import 'screens/introduction_screen.dart';
 import 'screens/opening_screen.dart';
+import 'services/ads.dart';
 import 'services/api.dart';
 import 'services/device.dart';
 import 'services/storage.dart';
@@ -34,6 +35,10 @@ Future<Widget> _load() async {
     preferences,
     pictureFolder: Directory('${(await getApplicationCacheDirectory()).path}/banners'),
   )..start();
+  final introduce = needsIntroduction(preferences, used: documents.documents.isNotEmpty || membership.user != null);
+
+  // The loading screen stays behind it. Not for people who never saw ScanDoc.
+  if (!introduce && news.opensWithAd) await OpeningAd.show();
 
   return MultiProvider(
     providers: [
@@ -41,9 +46,7 @@ Future<Widget> _load() async {
       ChangeNotifierProvider.value(value: membership),
       ChangeNotifierProvider.value(value: news),
     ],
-    child: ScanDocApp(
-      introduce: needsIntroduction(preferences, used: documents.documents.isNotEmpty || membership.user != null),
-    ),
+    child: ScanDocApp(introduce: introduce),
   );
 }
 

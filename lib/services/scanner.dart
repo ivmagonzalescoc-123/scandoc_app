@@ -12,7 +12,7 @@ import 'storage.dart';
 
 enum ScanMode { single, batch }
 
-/// Most pages one batch scan may return, unless this was turned off in Settings.
+/// Most pages one scan may return, unless this was turned off in Settings.
 /// It is our choice, not a scanner limit: a long scan is heavy for some phones,
 /// and is lost if the app closes. More pages can be added to a document later.
 const maxBatchPages = 50;

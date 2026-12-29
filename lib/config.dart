@@ -21,17 +21,34 @@ const freeForAll = bool.fromEnvironment('FREE_FOR_ALL');
 const developerName = 'Ivan Louiz Gonzales';
 const developerFacebook = 'https://www.facebook.com/gonzalesivanlouiz';
 
-/// Unity Ads. Copy the two Game IDs from the Unity dashboard (cloud.unity.com,
-/// your project, Monetization). They are not secret. Without one, release
-/// builds don't offer ads.
-const _androidGameId = String.fromEnvironment('UNITY_ANDROID_GAME_ID', defaultValue: '800554675');
-const _iosGameId = String.fromEnvironment('UNITY_IOS_GAME_ID', defaultValue: '');
-final unityGameId = Platform.isIOS ? _iosGameId : _androidGameId;
+/// Test ads earn nothing. Watching your own real ads can get the AdMob account
+/// blocked, so only a release build made with this shows real ones:
+///   flutter build apk --release --dart-define=REAL_ADS=true
+const testAds = !kReleaseMode || !bool.fromEnvironment('REAL_ADS');
 
-/// The rewarded ad unit (placement) on the same dashboard page. Watching it
-/// removes the watermark from one document.
-final unityRewardedAd = Platform.isIOS ? 'Rewarded_iOS' : 'Rewarded_Android';
+/// Google AdMob. Paste the IDs of the two ad units from apps.admob.com (Apps,
+/// ScanDoc, Ad units) between the quotes; they have a "/" in them. They are not
+/// secret. Without one, builds with real ads don't have that ad.
+/// The ID of the app itself, with a "~", goes in `android/gradle.properties` and
+/// `ios/Runner/Info.plist`.
+const _androidRewardedAd = 'ca-app-pub-7799659050406442/5352175547';
+const _androidOpeningAd = 'ca-app-pub-7799659050406442/7567275343';
+const _iosRewardedAd = '';
+const _iosOpeningAd = '';
 
-/// Test ads earn nothing. Watching your own real ads can get the account
-/// blocked, so only release builds show real ones.
-const unityTestMode = bool.fromEnvironment('UNITY_TEST_MODE', defaultValue: !kReleaseMode);
+// Google's own test ads, the same for every app.
+const _androidRewardedTestAd = 'ca-app-pub-3940256099942544/5224354917';
+const _androidOpeningTestAd = 'ca-app-pub-3940256099942544/9257395921';
+const _iosRewardedTestAd = 'ca-app-pub-3940256099942544/1712485313';
+const _iosOpeningTestAd = 'ca-app-pub-3940256099942544/5575463023';
+
+/// The "Rewarded" ad that someone on the Free plan chooses to watch instead of
+/// getting Premium.
+final rewardedAdUnit = Platform.isIOS
+    ? (testAds ? _iosRewardedTestAd : _iosRewardedAd)
+    : (testAds ? _androidRewardedTestAd : _androidRewardedAd);
+
+/// The "App open" ad while ScanDoc loads, with "Continue to app" above it.
+final openingAdUnit = Platform.isIOS
+    ? (testAds ? _iosOpeningTestAd : _iosOpeningAd)
+    : (testAds ? _androidOpeningTestAd : _androidOpeningAd);

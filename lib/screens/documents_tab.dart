@@ -64,15 +64,19 @@ enum CaptureMode {
 }
 
 class DocumentsTab extends StatefulWidget {
-  const DocumentsTab({super.key, required this.selection});
+  const DocumentsTab({super.key, required this.selection, this.onBusy});
 
   final DocumentSelection selection;
 
+  /// Called when a scan starts, and when it is saved or cancelled, even if this
+  /// tab is gone by then.
+  final ValueChanged<bool>? onBusy;
+
   @override
-  State<DocumentsTab> createState() => _DocumentsTabState();
+  State<DocumentsTab> createState() => DocumentsTabState();
 }
 
-class _DocumentsTabState extends State<DocumentsTab> {
+class DocumentsTabState extends State<DocumentsTab> {
   bool _busy = false;
 
   /// The folder that was chosen last. It can be gone by now.
@@ -81,10 +85,14 @@ class _DocumentsTabState extends State<DocumentsTab> {
   /// The folder that is open, or null for all documents.
   String? _folderIn(DocumentsStore store) => store.folders.contains(_chosen) ? _chosen : null;
 
-  Future<void> _scan(ScanMode mode) => _capture(
-        () => runScanner(context, mode),
-        (store, images, progress) => store.createFromScan(images, onProgress: progress),
-      );
+  /// Scans one page or many: the scanner lets people add pages until they are done.
+  Future<void> scan() async {
+    if (_busy) return;
+    await _capture(
+      () => runScanner(context, ScanMode.batch),
+      (store, images, progress) => store.createFromScan(images, onProgress: progress),
+    );
+  }
 
   void _start(CaptureMode mode) {
     void run() => switch (mode) {
@@ -263,7 +271,9 @@ class _DocumentsTabState extends State<DocumentsTab> {
     Future<List<String>> Function() scan,
     Future<ScanDocument> Function(DocumentsStore store, List<String> images, void Function(int done) progress) save,
   ) async {
+    final onBusy = widget.onBusy;
     setState(() => _busy = true);
+    onBusy?.call(true);
     try {
       final images = await scan();
       if (images.isEmpty || !mounted) return;
@@ -278,6 +288,7 @@ class _DocumentsTabState extends State<DocumentsTab> {
       if (mounted) showMessage(context, 'Could not save scan', '$e');
     } finally {
       if (mounted) setState(() => _busy = false);
+      onBusy?.call(false);
     }
   }
 
@@ -369,10 +380,7 @@ class _DocumentsTabState extends State<DocumentsTab> {
                 ),
                 const SizedBox(height: 16),
                 const PromoBanners(),
-                _ScanBed(
-                  onSingle: _busy ? null : () => _scan(ScanMode.single),
-                  onBatch: _busy ? null : () => _scan(ScanMode.batch),
-                ),
+                const _ScanBed(),
                 const SizedBox(height: 12),
                 Row(
                   spacing: 12,
@@ -565,12 +573,9 @@ class _DocumentsTabState extends State<DocumentsTab> {
   }
 }
 
-/// The scanner's glass bed: a clip of someone who scans, and the two buttons to
-/// do the same.
+/// The scanner's glass bed, with a clip of what happens to a page on it.
 class _ScanBed extends StatelessWidget {
-  const _ScanBed({required this.onSingle, required this.onBatch});
-
-  final VoidCallback? onSingle, onBatch;
+  const _ScanBed();
 
   static const _title = 'Put a page in view', _text = 'ScanDoc finds the edges and straightens it.';
 
@@ -582,15 +587,6 @@ class _ScanBed extends StatelessWidget {
         Text(_title, style: Theme.of(context).textTheme.headlineSmall?.copyWith(color: Colors.white)),
         const SizedBox(height: 6),
         const Text(_text, style: TextStyle(color: Color(0xE6FFFFFF), height: 1.35)),
-      ],
-    );
-    final buttons = Row(
-      children: [
-        Expanded(
-          child: _BedButton(Icons.document_scanner, 'Single scan', onSingle, filled: true),
-        ),
-        const SizedBox(width: 10),
-        Expanded(child: _BedButton(Icons.library_add_outlined, 'Batch scan', onBatch)),
       ],
     );
     return DecoratedBox(
@@ -608,10 +604,7 @@ class _ScanBed extends StatelessWidget {
                 Expanded(
                   child: Padding(
                     padding: const EdgeInsets.fromLTRB(16, 20, 24, 20),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [heading, const SizedBox(height: 18), buttons],
-                    ),
+                    child: heading,
                   ),
                 ),
               ],
@@ -623,65 +616,10 @@ class _ScanBed extends StatelessWidget {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               Semantics(label: large ? null : '$_title. $_text', child: HomeClip(heading: !large)),
-              Padding(
-                padding: const EdgeInsets.fromLTRB(20, 12, 20, 20),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    if (large) ...[heading, const SizedBox(height: 18)],
-                    buttons,
-                  ],
-                ),
-              ),
+              if (large) Padding(padding: const EdgeInsets.fromLTRB(20, 12, 20, 20), child: heading),
             ],
           );
         },
-      ),
-    );
-  }
-}
-
-class _BedButton extends StatelessWidget {
-  const _BedButton(this.icon, this.label, this.onTap, {this.filled = false});
-
-  final IconData icon;
-  final String label;
-  final VoidCallback? onTap;
-  final bool filled;
-
-  @override
-  Widget build(BuildContext context) {
-    final color = filled ? Brand.navy : Colors.white;
-    return Opacity(
-      opacity: onTap == null ? 0.5 : 1,
-      child: Material(
-        color: filled ? Colors.white : const Color(0x2EFFFFFF),
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(16),
-          side: BorderSide(color: filled ? Colors.white : const Color(0x66FFFFFF)),
-        ),
-        clipBehavior: Clip.antiAlias,
-        child: InkWell(
-          onTap: onTap,
-          child: SizedBox(
-            height: 54,
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                Icon(icon, size: 21, color: color),
-                const SizedBox(width: 8),
-                Flexible(
-                  child: Text(
-                    label,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(color: color, fontWeight: FontWeight.w700),
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
       ),
     );
   }
@@ -786,7 +724,7 @@ class _EmptyState extends StatelessWidget {
           Text('No documents yet', style: Theme.of(context).textTheme.titleMedium),
           const SizedBox(height: 8),
           Text(
-            'Your scans are kept here, on this phone only. Start with a single page, or batch scan a whole stack.',
+            'Your scans are kept here, on this phone only. Tap Scan below, for one page or a whole stack.',
             textAlign: TextAlign.center,
             style: TextStyle(color: muted),
           ),

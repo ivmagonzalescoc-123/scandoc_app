@@ -28,6 +28,16 @@ class _HomeScreenState extends State<HomeScreen> {
   late final NewsStore _news = context.read<NewsStore>();
   bool _announcing = false;
 
+  /// The Scan button in the tab bar starts what the Documents tab does.
+  final _documents = GlobalKey<DocumentsTabState>();
+  bool _scanning = false;
+
+  void _scan() {
+    // The new document opens above the list it is in.
+    setState(() => _tab = 0);
+    _documents.currentState?.scan();
+  }
+
   /// Shows a new version or a new memo, unless someone is already busy
   /// elsewhere in the app. Then it waits for the next time.
   Future<void> _announce() async {
@@ -81,7 +91,13 @@ class _HomeScreenState extends State<HomeScreen> {
       body: IndexedStack(
         index: tab,
         children: [
-          DocumentsTab(selection: _selection),
+          DocumentsTab(
+            key: _documents,
+            selection: _selection,
+            onBusy: (busy) {
+              if (mounted) setState(() => _scanning = busy);
+            },
+          ),
           const ProfileTab(),
           const SettingsTab(),
           // Built only while open, so nothing is loaded until it is needed.
@@ -90,9 +106,10 @@ class _HomeScreenState extends State<HomeScreen> {
       ),
       bottomNavigationBar: SelectionTools(
         selection: _selection,
-        child: NotchedNavBar(
+        child: NavBar(
           index: tab,
           onSelected: (i) => setState(() => _tab = i),
+          action: (icon: Icons.document_scanner, label: 'Scan', onTap: _scanning ? null : _scan),
           items: [
             (icon: Icons.description_outlined, selectedIcon: Icons.description, label: 'Documents'),
             (icon: Icons.account_circle_outlined, selectedIcon: Icons.account_circle, label: 'Profile'),

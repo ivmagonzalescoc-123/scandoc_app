@@ -59,7 +59,7 @@ class SelectionBar extends StatelessWidget {
     final every = count == docs.length;
     return DecoratedBox(
       decoration: BoxDecoration(
-        color: NotchedNavBar.colorOf(context),
+        color: NavBar.colorOf(context),
         borderRadius: BorderRadius.circular(18),
         boxShadow: const [BoxShadow(color: Color(0x330B1E4A), blurRadius: 14, offset: Offset(0, 4))],
       ),
@@ -129,7 +129,6 @@ class SelectionTools extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final store = context.watch<DocumentsStore>();
-    final fullAccess = context.watch<MembershipStore>().hasFullAccess;
     return ValueListenableBuilder(
       valueListenable: selection,
       builder: (_, ids, _) => PopScope(
@@ -144,22 +143,22 @@ class SelectionTools extends StatelessWidget {
             child: child,
           ),
           layoutBuilder: (now, before) => Stack(alignment: Alignment.bottomCenter, children: [...before, ?now]),
-          child: ids == null ? child : _tools(context, [for (final id in ids) ?store.byId(id)], fullAccess),
+          child: ids == null ? child : _tools(context, [for (final id in ids) ?store.byId(id)]),
         ),
       ),
     );
   }
 
-  Widget _tools(BuildContext context, List<ScanDocument> docs, bool fullAccess) {
+  Widget _tools(BuildContext context, List<ScanDocument> docs) {
     // A document can be empty, after deleting its pages.
     final full = [for (final doc in docs) if (doc.pageCount > 0) doc];
     return Container(
       // As high as the tab bar, so that nothing in the list moves.
-      height: NotchedNavBar.height + MediaQuery.paddingOf(context).bottom,
+      height: NavBar.height + MediaQuery.paddingOf(context).bottom,
       alignment: Alignment.bottomCenter,
       child: DecoratedBox(
         decoration: BoxDecoration(
-          color: NotchedNavBar.colorOf(context),
+          color: NavBar.colorOf(context),
           borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
           boxShadow: const [BoxShadow(color: Color(0x260B1E4A), blurRadius: 8, offset: Offset(0, -2))],
         ),
@@ -174,7 +173,7 @@ class SelectionTools extends StatelessWidget {
                 child: Center(
                   heightFactor: 1,
                   child: ConstrainedBox(
-                    constraints: const BoxConstraints(minHeight: 68, maxWidth: 480),
+                    constraints: const BoxConstraints(minHeight: NavBar.height, maxWidth: 480),
                     child: Row(
                       children: [
                         ToolButton(
@@ -191,7 +190,6 @@ class SelectionTools extends StatelessWidget {
                           Icons.merge,
                           'Merge',
                           full.length < 2 ? null : () => _merge(context, selection, full),
-                          locked: !fullAccess,
                         ),
                         ToolButton(
                           Icons.drive_file_move_outlined,
@@ -331,7 +329,7 @@ Future<void> _save(BuildContext context, DocumentSelection selection, List<ScanD
   await withDocuments(context, docs, (docs) async {
     if (!how.canLock && !await confirmUnprotected(context, docs)) return;
     if (!context.mounted || !await askToSave(context) || !context.mounted) return;
-    final storage = context.read<DocumentsStore>().storage;
+    final store = context.read<DocumentsStore>(), membership = context.read<MembershipStore>();
     final left = {for (final doc in docs) doc.id};
     final empty = <ScanDocument>[];
     var saved = 0, pages = 0;
@@ -341,6 +339,7 @@ Future<void> _save(BuildContext context, DocumentSelection selection, List<ScanD
         if (how == _As.zip) {
           final zip = await _zip(context, docs, say);
           await downloadFile(zip, zip.uri.pathSegments.last, zipMimeType);
+          await countExport(store, membership, docs);
           saved = docs.length;
           return left.clear();
         }
@@ -354,11 +353,12 @@ Future<void> _save(BuildContext context, DocumentSelection selection, List<ScanD
               continue;
             }
             await downloadFile(file, format.fileName(doc), format.mimeType);
+            if (how == _As.pdf) await countExport(store, membership, [doc]);
           } else {
             await saveImages(
               doc,
               doc.pages,
-              storage,
+              store.storage,
               onPages: (done, total) => tell('Saving page ${done + 1} of $total…'),
             );
             pages += doc.pages.length;
@@ -411,7 +411,7 @@ Future<void> _share(BuildContext context, DocumentSelection selection, List<Scan
   if (how == null || !context.mounted) return;
   await withDocuments(context, docs, (docs) async {
     if (!how.canLock && !await confirmUnprotected(context, docs) || !context.mounted) return;
-    final storage = context.read<DocumentsStore>().storage;
+    final store = context.read<DocumentsStore>(), membership = context.read<MembershipStore>();
     final empty = <ScanDocument>[];
     try {
       final files = await withSteps(context, 'Preparing…', canStop: true, (say) async {
@@ -420,7 +420,7 @@ Future<void> _share(BuildContext context, DocumentSelection selection, List<Scan
         if (format == null) {
           return createImages(
             docs,
-            storage,
+            store.storage,
             onPages: (done, total) => say('Preparing picture ${done + 1} of $total…'),
           );
         }
@@ -440,6 +440,7 @@ Future<void> _share(BuildContext context, DocumentSelection selection, List<Scan
           title: docs.length == 1 ? docs.single.name : countDocuments(docs.length),
         );
       }
+      if (shared && how.canLock) await countExport(store, membership, docs);
       if (shared) selection.value = empty.isEmpty ? null : {for (final doc in empty) doc.id};
       if (empty.isNotEmpty && context.mounted) _sayNoText(context, empty);
     } on Stopped {
@@ -451,30 +452,27 @@ Future<void> _share(BuildContext context, DocumentSelection selection, List<Scan
 }
 
 /// Puts all pages in a new document, and opens it.
-Future<void> _merge(BuildContext context, DocumentSelection selection, List<ScanDocument> docs) => requirePremium(
-      context,
-      'Merging documents',
-      () => withDocuments(context, docs, (docs) async {
-        final order = await Navigator.of(context).push(
-          MaterialPageRoute<MergeOrder>(builder: (_) => MergeScreen(docs: docs)),
+Future<void> _merge(BuildContext context, DocumentSelection selection, List<ScanDocument> docs) =>
+    withDocuments(context, docs, (docs) async {
+      final order = await Navigator.of(context).push(
+        MaterialPageRoute<MergeOrder>(builder: (_) => MergeScreen(docs: docs)),
+      );
+      if (order == null || !context.mounted) return;
+      final store = context.read<DocumentsStore>();
+      try {
+        final created = await withProgress(
+          context,
+          'Merging the documents…',
+          () => store.merge(order.ids, keep: order.keep),
         );
-        if (order == null || !context.mounted) return;
-        final store = context.read<DocumentsStore>();
-        try {
-          final created = await withProgress(
-            context,
-            'Merging the documents…',
-            () => store.merge(order.ids, keep: order.keep),
-          );
-          selection.close();
-          await store.use(created.id, () async {
-            if (context.mounted) await openPage<void>(context, DocumentScreen(docId: created.id));
-          });
-        } catch (e) {
-          if (context.mounted) showMessage(context, 'Could not merge the documents', '$e');
-        }
-      }),
-    );
+        selection.close();
+        await store.use(created.id, () async {
+          if (context.mounted) await openPage<void>(context, DocumentScreen(docId: created.id));
+        });
+      } catch (e) {
+        if (context.mounted) showMessage(context, 'Could not merge the documents', '$e');
+      }
+    });
 
 Future<void> _move(BuildContext context, DocumentSelection selection, List<ScanDocument> docs) async {
   if (await moveDocuments(context, docs)) selection.close();

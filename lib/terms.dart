@@ -2,9 +2,9 @@ import 'config.dart';
 
 /// Change this together with `terms_version` in the API's config/membership.php
 /// whenever the text below changes. Everyone is then asked to agree again.
-const termsVersion = '2026-12-24';
+const termsVersion = '2026-12-29';
 
-const termsDate = 'December 24, 2026';
+const termsDate = 'December 29, 2026';
 
 /// The parts that matter most, shown where people agree.
 const termsSummary = [
@@ -86,8 +86,10 @@ const List<({String title, List<(String, String)> sections})> termsAndPrivacy = 
       ),
       (
         'Ads and Google',
-        'If you choose to watch an ad, Unity Ads collects its own information, such as your phone’s advertising ID, under '
-            'its own privacy policy. Scanning, reading text and QR codes use Google’s tools on your phone.',
+        'Ads come from Google AdMob: the ones you choose to watch and, without Premium, one that can show while ScanDoc '
+            'opens. For these, Google collects its own information, such as your phone’s advertising ID, your IP address '
+            'and what you do with the ad, under its own privacy policy (policies.google.com/privacy). We don’t give it '
+            'your account or your documents. Scanning, reading text and QR codes use Google’s tools on your phone.',
       ),
       (
         'How long we keep it',

@@ -1,6 +1,6 @@
 # ScanDoc: status and plan
 
-Notes for the next session, and for Ivan. Last updated: December 27, 2026. Keep the status and the plan current when
+Notes for the next session, and for Ivan. Last updated: December 29, 2026. Keep the status and the plan current when
 something is finished. How things work is in [README.md](README.md) and in `../scandoc-api/README.md`; it isn't repeated here.
 
 ## Where things are
@@ -9,25 +9,44 @@ something is finished. How things work is in [README.md](README.md) and in `../s
 - The API is live at `https://scandoc-api-x4a4.onrender.com` (Render, database on TiDB Cloud). Every push to its `main`
   goes live and runs the migrations.
 - ScanDoc is a **beta, shared as an Android APK only**. It is not in any app store.
-- Newest APK: `build/app/outputs/flutter-apk/ScanDoc-beta.apk`, version 0.7.0+14, built on December 27, 2026, with test ads,
-  signed with the debug key of Ivan's PC. **It needs the new API (free Premium), which wasn't live yet on that day: push `../scandoc-api` first.**
+- Newest APK: `build/app/outputs/flutter-apk/ScanDoc-beta.apk`, version 0.8.0+16, built on December 29, 2026, with test ads,
+  signed with the debug key of Ivan's PC. New since 0.7.1: "Scan more", free joining, merging and filters, one ad for one PDF, the switches for
+  ads, the opening ad (off), and AdMob instead of Unity. All automated tests passed. Not tried on a phone yet.
+- **The API goes live first, then the APK goes out right away.** It has a new migration (`ad_switches`) and a new version of the terms (December
+  29, 2026). Once it is live, people who are logged in to an older APK can't go on until they install 0.8.0, and 0.8.0 can't sign anyone up while
+  the old API is live. Not reported as pushed yet.
+- **Promo video** (December 27, 2026): `C:\Users\Admin\Videos\ScanDoc\ScanDoc-promo.mp4`, 44 seconds, portrait, with an English voice. Its
+  `source` folder has the scripts and pictures it is made from. It says "Free beta for Android" and "Link in the caption".
 
 ## Decided
 
 - **The main objective is a user-centric and interactive design** (Ivan, December 26, 2026). So: show what something will do before it is
   done (a preview, not a list of names), let people undo it, answer every tap at once, and use plain words with few choices. **It must not
   make the app slower** (same day): measure what works on many documents or whole pictures.
-- **Keep Unity's test ads during the beta** (December 24, 2026). Unity's terms forbid real ads for beta testers, and clicks
-  in an app that isn't live can get the project disabled: https://docs.unity.com/ads/en-us/manual/FAQ. Don't load real
-  ads while testing.
+- **All ads are Google AdMob's; Unity is gone** (Ivan, December 29, 2026): one account, and only AdMob has the opening ad.
+- **Only test ads during the beta.** That is how every build is, unless it gets `REAL_ADS=true`. Tapping your own real ads can get the AdMob
+  account blocked. Don't load real ads while testing.
 - **Premium is sold with vouchers.** People contact Ivan on Facebook, and staff make the code. Since December 25,
   2026: ₱129 a month, and a year is ₱1,548 (12 months), or ₱1,238 (20% off) for first-time subscribers. Someone who only had
   a free week still counts as first-time.
 - **A voucher can go straight to chosen people**, without a code (Ivan's wish, December 25, 2026). It starts right away.
-- The tab bar is navy with a notch, and the open tab's icon in a circle (Ivan's design). No line above the icon.
+- The tab bar is navy. The open tab only has a filled, cyan icon: no circle, notch or line (Ivan's wish, December 29, 2026).
+- **There is one Scan button, in the tab bar after Documents** (Ivan's wish, December 29, 2026). It replaces Single scan and Batch scan: the
+  scanner lets people add pages or stop after one.
+- **More pages can be scanned right where someone is after a scan**, without going back to the home page (Ivan's wish, December 29, 2026):
+  "Scan more" on the open page opens the scanner at once, and then shows the first new page. "Add pages" is at the top of the document,
+  beside the number of pages. **Both are free** (same day), also joining PDFs.
 - **Moderators can use every announcement tool** (Ivan's wish): discounts, memos, banners and app updates.
 - A closed banner comes back when the app is opened again or someone logs in (Ivan's wish, December 25, 2026).
 - Drawing and signing are Premium, or one ad per document.
+- **Every filter and merging are free. Word and PowerPoint stay Premium** (Ivan's wish, December 29, 2026). Changing the light (brightness,
+  contrast, sharpness) is still Premium, because Ivan only named the filters.
+- **An ad takes the ScanDoc watermark off one PDF only**; after that it is back (same day). A PDF counts when it was saved or shared, or when
+  the print window opened.
+- **Every kind of ad has its own switch** under Admin > Ads (same day): the opening ad, the watermark, drawing and signing, translating.
+  When one of the last three is off, Premium is the only way. Only admins, because it is about money.
+- **An ad while the app opens, like CamScanner's, with "Continue to app"** (same day). It is built in, and **off until ScanDoc is in an app
+  store** and has real ads; Ivan turns it on. Google only allows it over the loading screen.
 - **A PDF password, page numbers and someone's own watermark are free. ID photos are Premium. Translating is Premium, or one ad per
   document** (Ivan's wish, December 26, 2026).
 - **A signature must look like real ink**: sharp, thin and wide, ending in a point, never an even line with round ends. Turning the screen
@@ -36,8 +55,8 @@ something is finished. How things work is in [README.md](README.md) and in `../s
   a forgotten password back. It locks again when someone leaves the document or ScanDoc starts again, not when they only switch to
   another app.
 - **The home page has a clip, and opening the app an animation** (Ivan's wish, December 26, 2026). The clip must not look like a video,
-  the icon itself is the loading, and neither may make the app less smooth. At its end the clip shows "Cloud" and "Copy link", which
-  ScanDoc doesn't have: Ivan leaves that as it is for now.
+  the icon itself is the loading, and neither may make the app less smooth. **No people in the clip**, because that looked made by AI
+  (December 29, 2026): it is a 3D scene of paper now, made with code, and only shows what ScanDoc has.
 - **First-timers see three pages before the home page** (Ivan's wish, December 26, 2026): Next, Next, Get started. People who already have
   documents or an account on the phone don't get them, but can open them under Settings > Introduction. A list of features as an
   advertisement belongs in the chat, not in the app.
@@ -45,13 +64,14 @@ something is finished. How things work is in [README.md](README.md) and in `../s
   of the app. They aren't used, and it isn't clear yet if Ivan wants that.
 - Edited pages can be compared with their original, live (Ivan's wish, December 26, 2026). It is free.
 - **Holding a document in the list selects it; only the three dots open its menu** (Ivan's wish, December 26, 2026). Several can be saved,
-  shared, merged or deleted together. Merging is Premium, like joining PDFs; the rest is free. Several PDFs go to Downloads > ScanDoc
-  without a window for each.
+  shared, merged or deleted together, all for free. Several PDFs go to Downloads > ScanDoc without a window for each.
 - **Several documents can also be printed, put in one ZIP file, renamed with numbers, locked with one password, and get the same
   filter, watermark and page numbers. There are folders, and a trash that keeps deleted documents for 30 days** (Ivan's wish, December
-  26, 2026). All of it is free, except Word, PowerPoint and the Premium filters.
+  26, 2026). All of it is free, except Word and PowerPoint.
 - ScanDoc shows no prompts for the camera or files, because it doesn't ask for either: Google's scanner has the camera, and Android's own
   window gives it only the files someone chooses. Ivan decided to leave it that way (December 26, 2026).
+- **Google's scanner stays, with its notice** (Ivan, December 29, 2026). The notice can't be removed: the screen belongs to Google Play services.
+  A camera screen of our own would ask for the camera, and lose the automatic capture and cleaning.
 - Sign-up codes are sent from a Gmail account through the Gmail API. It is not "Continue with Google".
 - A forgotten password is reset with a code by email too (Ivan's wish, December 25, 2026). This also works for staff, so the
   email of every admin must be a real mailbox that only they can open.
@@ -142,7 +162,11 @@ with two fingers (done in 0.5.2). The rest hasn't been reported as tried yet:
       beside another account, set `ADMIN_EMAIL` in Render
 - [ ] Admin > Vouchers: the categories, export codes as a table and open it in Google Sheets, and give Premium to two
       people. They see it the next time they open the app
-- [ ] The circle in the tab bar slides smoothly, and nothing is hidden behind the phone's own buttons
+- [ ] Scan in the tab bar, from Documents and from Profile: stop after one page, and add more pages another time. It is grey while the scanner
+      opens, and works again after cancelling. New in 0.7.1, like the clip
+- [ ] After a scan, tap "Scan more" on the page: the scanner opens at once, and the first new page is shown. Cancel it once too. Also try it on
+      page 1 of a document with 3 pages or more: the title says the number of the new page
+- [ ] Nothing in the tab bar is hidden behind the phone's own buttons
 - [ ] On a 90 or 120 Hz phone, scrolling is smoother than before. Developer options > "Show refresh rate" shows the number
 - [ ] Open the app on a phone with Android 11 or older, and on one with 12 or newer: the page of the icon stays in its place when the
       animation takes over, without a flash
@@ -164,7 +188,12 @@ with two fingers (done in 0.5.2). The rest hasn't been reported as tried yet:
       while it is open: after starting again it asks for the password
 - [ ] Save a PDF of a locked document and open it on a PC: it asks for the same password
 - [ ] Join chosen pages of two PDFs, QR mode, Magic color
-- [ ] Watch a test ad to remove the watermark, and to sign
+- [ ] Without Premium: every filter works, and several documents can be merged. Word and PowerPoint still ask for Premium
+- [ ] Watch a test ad to remove the watermark: the next PDF has none, and the one after that has it again. Cancel saving once in between:
+      that doesn't use it up. Also watch one to sign
+- [ ] Admin > Ads: turn "Remove the ScanDoc watermark" off. Without Premium, only "Get Premium" is left after opening the app again
+- [ ] Admin > Ads: turn the opening ad on, log out, and open ScanDoc twice. The second time Google's test ad is there, with "Continue to app".
+      Try it without internet too: the app opens without waiting long. **Turn it off again afterwards**
 
 ### 2. Own signing key, before many people install it (not decided yet: ask Ivan)
 
@@ -179,14 +208,25 @@ ID, so phone blocks stop working, and testers must uninstall once, which deletes
 
 ### 3. Before the real launch
 
-- [ ] Ask Unity support whether an APK shared outside the stores can count as launched
-- [ ] Add Ivan's own phones in the Unity dashboard (Testing > Add Test Device)
-- [ ] Build with real ads: leave out `UNITY_TEST_MODE=true`
+- [x] Ivan made the AdMob account, with ScanDoc as an app that isn't in a store, and both ad units. The three IDs are in the app
+      (December 29, 2026)
+- [ ] Ivan: fill in the payment details in AdMob, which must be verified before it gives real ads
+- [ ] Ivan: add your own phones in AdMob (Settings > Test devices)
+- [ ] Put ScanDoc in a store that AdMob supports, and link it. First decide the app ID and the signing key (step 2). Looked up on December 29,
+      2026: Google Play costs $25 once, and a new personal account needs 12 testers for 14 days in a row. Samsung Galaxy Store and OPPO are free to
+      sign up; for Xiaomi GetApps and vivo no fee was found. None of these four say clearly if one person in the Philippines without a company is
+      accepted, and Samsung wants "commercial seller status" even for free apps. Amazon only has Fire devices now, without Google's scanner
+- [ ] **Google will also check developers of APKs shared outside stores**, everywhere in 2027 (no month yet; the Philippines wasn't among the first
+      countries). Then the app ID and the signing key must be registered with Google: free for few devices (Google says 20 on one page, 50 on
+      another), or $25 without that limit. https://developer.android.com/developer-verification/guides/faq
+- [ ] Build with real ads: add `--dart-define=REAL_ADS=true`
 - [ ] Have the terms (`lib/terms.dart`) checked against the Data Privacy Act of 2012. They are a draft,
       and say that Google sends the sign-up code, but not yet the code for a forgotten password. They also say that only staff see
       failed logins, but since version 0.4 the owner of the account sees them too, with the phone and address, and they ask for a
       mobile number, which is optional since 0.4.1. The app also asks for news when it opens without an account. Since 0.5 it also translates
-      and makes ID photos: both happen on the phone, but Google's servers are asked for the languages
+      and makes ID photos: both happen on the phone, but Google's servers are asked for the languages. Since
+      December 29, 2026 they name AdMob, also for the opening ad
+- [ ] Then turn on Admin > Ads > Opening ad
 - [ ] Add "Delete my account" to the app and the API
 
 ### Later, if wanted
@@ -214,11 +254,11 @@ Raise `version` in `pubspec.yaml` first. It takes 3 to 16 minutes, the longest w
 to the daemon" in its output is then normal: it goes on without that helper.
 
 ```
-flutter build apk --release --obfuscate --split-debug-info=build/symbols --target-platform android-arm,android-arm64 --dart-define=API_URL=https://scandoc-api-x4a4.onrender.com/api --dart-define=UNITY_TEST_MODE=true
+flutter build apk --release --obfuscate --split-debug-info=build/symbols --target-platform android-arm,android-arm64 --dart-define=API_URL=https://scandoc-api-x4a4.onrender.com/api
 ```
 
 Then copy `app-release.apk` to `ScanDoc-beta.apk` in the same folder. If the API changed too, put the API live first. Only the version
-before it is kept beside it, now `ScanDoc-beta-0.6.0.apk`: Ivan had the older ones deleted on December 26, 2026.
+before it is kept beside it, now `ScanDoc-beta-0.7.1.apk`: Ivan had the older ones deleted on December 26, 2026.
 
 The APK only gets the libraries for the devices in `--target-platform`, and they are packed (both in `android/app/build.gradle.kts`).
 Without that, version 0.5 is 150 MB instead of 56. A build needs about 3 GB of free space on C:.

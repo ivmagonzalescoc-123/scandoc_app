@@ -1,5 +1,7 @@
+import 'dart:async';
 import 'dart:io';
 
+import 'package:cunning_document_scanner/cunning_document_scanner.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:image/image.dart' as img;
@@ -14,6 +16,30 @@ import 'package:scandoc/services/storage.dart';
 import 'package:scandoc/state/documents_store.dart';
 import 'package:scandoc/state/membership_store.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+
+/// A scanner that stays open until [done] gets the scanned pages, or none if
+/// the user cancelled.
+class _Scanner extends CunningDocumentScannerPlatform {
+  var opened = 0;
+  var done = Completer<List<String>>();
+
+  @override
+  Future<void> cleanCache() async {}
+
+  @override
+  Future<ScanResult?> scanDocuments({
+    int noOfPages = 100,
+    ScannerSource scannerSource = ScannerSource.camera,
+    ScanOutput output = ScanOutput.images,
+    AndroidScannerMode androidScannerMode = AndroidScannerMode.full,
+    IosScannerOptions? iosScannerOptions,
+  }) async {
+    opened++;
+    final images = await done.future;
+    done = Completer();
+    return images.isEmpty ? null : ScanResult(images: images);
+  }
+}
 
 void main() {
   late Directory root;
@@ -91,23 +117,67 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('rotate, delete and black and white are free, other filters ask for Premium', (tester) async {
+  testWidgets('anyone can scan more right from a page, and the first new one opens', (tester) async {
+    final scanner = _Scanner();
+    CunningDocumentScannerPlatform.instance = scanner;
+    await pump(tester, const PageEditorScreen(docId: 'd'), premium: false);
+
+    // Once, also when tapped twice. Nobody can leave while the scanner is open.
+    await tester.tap(find.text('Scan more'));
+    await tester.pump();
+    await tester.tap(find.text('Scan more'));
+    await tester.tap(find.text('Done'));
+    await tester.pump();
+    expect(scanner.opened, 1);
+    expect(find.text('Page 1 of 3'), findsOneWidget);
+
+    // Cancelled: nothing changes, and it works again.
+    scanner.done.complete([]);
+    await tester.pump();
+    await tester.pump();
+    expect(pages(), hasLength(3));
+    await tester.tap(find.text('Scan more'));
+    await tester.pump();
+    expect(scanner.opened, 2);
+
+    final before = pages();
+    final scans = [for (var i = 0; i < 2; i++) store.storage.resolve(before[i].file).path];
+    scanner.done.complete(scans);
+    await until(tester, () => find.text('Page 4 of 5').evaluate().isNotEmpty);
+    expect(pages().take(3).map((p) => p.id), before.map((p) => p.id));
+    await tester.pump(const Duration(seconds: 1));
+    expect(find.text('Page 4 of 5'), findsOneWidget, reason: 'it stays there');
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('a page that was added while all pages show opens too', (tester) async {
+    await pump(tester, const PageEditorScreen(docId: 'd'));
+    await tester.tap(find.byTooltip('All pages'));
+    await tester.pumpAndSettle();
+    final scans = [for (final p in pages().take(2)) store.storage.resolve(p.file).path];
+    await tester.runAsync(() => store.appendScans('d', scans));
+    await tester.pumpAndSettle();
+    await tester.tap(find.bySemanticsLabel('Page 5'));
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 1));
+    expect(find.text('Page 5 of 5'), findsOneWidget);
+  });
+
+  testWidgets('rotate, delete and filters are free, changing the light asks for Premium', (tester) async {
     await pump(tester, const PageEditorScreen(docId: 'd'), premium: false);
     await tester.tap(find.text('Rotate'));
     await tester.pump();
     expect(pages()[0].rotation, 90);
-    await tester.tap(find.text('B&W'));
-    await until(tester, () => pages()[0].edits.filter == PageFilter.blackWhite);
+    await tester.tap(find.text('Magic color'));
+    await until(tester, () => pages()[0].edits.filter == PageFilter.enhance);
     await until(tester, () => find.text('Working…').evaluate().isEmpty);
 
-    for (final tool in ['Magic color', 'Adjust']) {
-      await tester.tap(find.text(tool));
-      await tester.pump(const Duration(seconds: 1));
-      expect(find.text('Premium feature'), findsOneWidget, reason: tool);
-      await tester.tap(find.text('Not now'));
-      await tester.pump(const Duration(seconds: 1));
-    }
-    expect(pages()[0].edits.filter, PageFilter.blackWhite);
+    await tester.tap(find.text('Adjust'));
+    await tester.pump(const Duration(seconds: 1));
+    expect(find.text('Premium feature'), findsOneWidget);
+    await tester.tap(find.text('Not now'));
+    await tester.pump(const Duration(seconds: 1));
+    expect(pages()[0].edits.filter, PageFilter.enhance);
 
     await tester.tap(find.text('Delete'));
     await tester.pump(const Duration(seconds: 1));

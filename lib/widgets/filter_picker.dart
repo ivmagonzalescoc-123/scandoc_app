@@ -7,7 +7,6 @@ import 'package:provider/provider.dart';
 import '../models.dart';
 import '../state/documents_store.dart';
 import '../theme.dart';
-import 'common.dart';
 
 const filterLabels = <PageFilter, String>{
   PageFilter.original: 'Original',
@@ -25,7 +24,6 @@ class FilterPicker extends StatefulWidget {
     super.key,
     required this.page,
     required this.selected,
-    required this.fullAccess,
     required this.onPick,
     this.large = false,
   });
@@ -34,7 +32,7 @@ class FilterPicker extends StatefulWidget {
 
   /// The filter that is on now. Null if it is not the same on every page.
   final PageFilter? selected;
-  final bool fullAccess, large;
+  final bool large;
   final ValueChanged<PageFilter> onPick;
 
   @override
@@ -152,8 +150,6 @@ class _FilterPickerState extends State<FilterPicker> {
                           ),
                   ),
                 ),
-                if (!widget.fullAccess && !filter.isFree)
-                  const Positioned(top: 7, right: 7, child: PremiumLock()),
               ]),
               SizedBox(height: large ? 6 : 4),
               SizedBox(

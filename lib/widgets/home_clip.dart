@@ -5,8 +5,9 @@ import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
-/// The moving picture on the home page: someone scans an ID card and shares it.
-/// `design/convert_clip.py` makes its files from the video.
+/// The moving picture on the home page: a sheet of paper is scanned, joined by
+/// more pages, and becomes the icon of the app. It is drawn by
+/// `design/home-clip`, and `design/convert_clip.py` makes its files.
 ///
 /// It must never slow the app down:
 /// - Each picture is decoded beside the app's own work, which doesn't wait for it.
@@ -35,7 +36,7 @@ class HomeClip extends StatefulWidget {
 }
 
 /// What the app writes beside the picture, from and to a time in milliseconds.
-/// `design/convert_clip.py` prints the times.
+/// They are the times in `design/home-clip/scene.html`.
 class _Words {
   const _Words(this.from, this.to, this.title, [this.text]);
 
@@ -44,17 +45,18 @@ class _Words {
   final String? text;
 }
 
-const _heading = _Words(0, 380, 'Put a page\nin view', 'ScanDoc finds the edges and straightens it.');
+const _heading = _Words(0, 330, 'Put a page\nin view', 'ScanDoc finds the edges and straightens it.');
 const _script = [
   _heading,
-  _Words(760, 2600, 'Find the\nedges', 'ScanDoc spots your ID automatically'),
-  _Words(2740, 4340, 'Scan in\nseconds', 'Sharp, straight and ready to use'),
-  _Words(4480, 6260, 'Done!', 'Your scan is saved'),
-  _Words(9000, 10880, 'Scan it. Share it.'),
+  _Words(700, 1900, 'Find the\nedges', 'At any angle, all by itself'),
+  _Words(2450, 4250, 'Scan in\nseconds', 'Sharp, straight and ready to use'),
+  _Words(4800, 6700, 'Add more\npages', 'Or stop at one. It’s up to you.'),
+  _Words(7250, 8800, 'Done!', 'Saved on your phone'),
+  _Words(9700, 11250, 'Scan it. Share it.'),
 ];
 
 /// The clip ends as it began, so the heading is back before it starts again.
-const _headingBack = 11350;
+const _headingBack = 11950;
 
 class _HomeClipState extends State<HomeClip> {
   static const _plays = 3;
@@ -294,8 +296,7 @@ class _Caption extends StatelessWidget {
           final heading = words == _heading;
           final left = width * (heading ? 0.475 : 0.6), right = 12 * unit;
           return Padding(
-            // Above the table, which the closer pictures don't have.
-            padding: EdgeInsets.fromLTRB(left, height * 0.06, right, height * (heading ? 0.28 : 0.1)),
+            padding: EdgeInsets.fromLTRB(left, height * 0.06, right, height * 0.1),
             child: FittedBox(
               fit: BoxFit.scaleDown,
               alignment: Alignment.centerLeft,

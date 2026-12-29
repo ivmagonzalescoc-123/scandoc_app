@@ -14,6 +14,7 @@ import '../services/exporter.dart';
 import '../services/page_text.dart';
 import '../state/documents_store.dart';
 import '../state/membership_store.dart';
+import '../state/news_store.dart';
 import 'common.dart';
 import 'document_lock_dialogs.dart';
 import 'folders.dart';
@@ -28,8 +29,13 @@ String countPages(int n) => '$n ${n == 1 ? 'page' : 'pages'}';
 void _snack(BuildContext context, String text) =>
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
 
-/// Free exports have a watermark, unless an ad was watched for this document.
+/// Free exports have a watermark, unless an ad was watched for this one.
 bool hasWatermark(MembershipStore membership, ScanDocument doc) => !membership.hasFullAccess && !doc.watermarkRemoved;
+
+/// Call this after an export. An ad takes the watermark off only one of them.
+Future<void> countExport(DocumentsStore store, MembershipStore membership, List<ScanDocument> docs) async {
+  if (!membership.hasFullAccess) await store.restoreWatermark({for (final doc in docs) doc.id});
+}
 
 /// Makes a PDF by the rules of someone's plan. With [password], it only opens
 /// with that. A locked document gives its PDFs its own.
@@ -61,7 +67,8 @@ Future<void> exportPdf(BuildContext context, ScanDocument doc, {required bool sh
       'Building PDF…',
       (say) => buildPdf(store, membership, doc, say, password: password),
     );
-    if (context.mounted) await _deliver(context, doc, file, ExportFormat.pdf, share: share);
+    if (!context.mounted) return;
+    if (await _deliver(context, doc, file, ExportFormat.pdf, share: share)) await countExport(store, membership, [doc]);
   } catch (e) {
     if (context.mounted) showMessage(context, 'Could not export PDF', '$e');
   }
@@ -93,11 +100,13 @@ Future<void> editStamps(BuildContext context, ScanDocument doc, {int page = 0}) 
 
 /// Opens the phone's print window with all pages of these documents.
 Future<void> printPages(BuildContext context, List<ScanDocument> docs) async {
-  final storage = context.read<DocumentsStore>().storage, membership = context.read<MembershipStore>();
+  final store = context.read<DocumentsStore>(), membership = context.read<MembershipStore>();
   final parts = [for (final doc in docs) (doc: doc, watermark: hasWatermark(membership, doc))];
   if (parts.any((part) => !part.watermark && !part.doc.watermarkRemoved)) membership.notePremiumUse();
   try {
-    await withProgress(context, 'Getting the pages ready…', () => printDocuments(parts, storage));
+    await withProgress(context, 'Getting the pages ready…', () => printDocuments(parts, store.storage));
+    // The phone doesn't tell if it was printed, or saved as a PDF from there.
+    await countExport(store, membership, docs);
   } catch (e) {
     if (context.mounted) showMessage(context, 'Could not print', '$e');
   }
@@ -111,6 +120,7 @@ Future<void> translateDocument(BuildContext context, ScanDocument doc, {int page
   } else if (!doc.translateUnlocked) {
     if (!await _watchAdOrUpgrade(
       context,
+      AdKind.translate,
       title: 'Translate',
       premium: 'Translate any document without ads, plus every editing tool.',
     )) {
@@ -131,18 +141,18 @@ OnPages rebuilding(void Function(String label) say, {required String then}) => (
       say(done < total && total > 1 ? 'Rebuilding page ${done + 1} of $total…' : then);
     };
 
-Future<void> _deliver(
+/// Saves or shares a file. Returns false if the user changed their mind.
+Future<bool> _deliver(
   BuildContext context,
   ScanDocument doc,
   File file,
   ExportFormat format, {
   required bool share,
 }) async {
-  if (share) {
-    await shareFiles([file], format.mimeType, title: doc.name);
-  } else if (await withProgress(context, 'Saving…', () => saveFile(doc, file, format)) && context.mounted) {
-    _snack(context, 'Saved ${format.fileName(doc)}');
-  }
+  if (share) return shareFiles([file], format.mimeType, title: doc.name);
+  final saved = await withProgress(context, 'Saving…', () => saveFile(doc, file, format));
+  if (saved && context.mounted) _snack(context, 'Saved ${format.fileName(doc)}');
+  return saved;
 }
 
 /// What a Word or PowerPoint file is like.
@@ -310,18 +320,20 @@ String nameDocuments(List<ScanDocument> docs) {
   return names.length == 1 ? names.single : '${names.sublist(0, names.length - 1).join(', ')} and ${names.last}';
 }
 
-/// Offers the two ways to get this document without the watermark.
+/// Offers the ways to get this document without the watermark: an ad for one
+/// export, or Premium for all of them.
 Future<void> offerCleanPdf(BuildContext context, ScanDocument doc) async {
   final store = context.read<DocumentsStore>();
   if (!await _watchAdOrUpgrade(
     context,
+    AdKind.watermark,
     title: 'Remove the ScanDoc watermark',
     premium: 'No ScanDoc watermark or ads on any document, plus every editing tool.',
   )) {
     return;
   }
   await store.removeWatermark(doc.id);
-  if (context.mounted) _snack(context, 'ScanDoc watermark removed from this document');
+  if (context.mounted) _snack(context, 'The next PDF of this document has no ScanDoc watermark');
 }
 
 /// Whether this document may be drawn on and signed. On the Free plan it offers
@@ -335,6 +347,7 @@ Future<bool> unlockMarkup(BuildContext context, ScanDocument doc) async {
   final store = context.read<DocumentsStore>();
   if (!await _watchAdOrUpgrade(
     context,
+    AdKind.markup,
     title: 'Draw and sign',
     premium: 'Draw on and sign any document without ads, plus every editing tool.',
   )) {
@@ -422,18 +435,29 @@ Future<ScanPage?> _choosePage(BuildContext context, ScanDocument doc) => showGla
 Future<void> _editPages(BuildContext context, ScanDocument doc) =>
     openPage(context, PageEditorScreen(docId: doc.id));
 
-/// Lets someone on the Free plan choose between an ad and Premium. Returns
-/// whether an ad was watched to the end.
-Future<bool> _watchAdOrUpgrade(BuildContext context, {required String title, required String premium}) async {
+/// Lets someone on the Free plan choose between an ad and Premium, or only shows
+/// Premium while that ad is turned off. Returns whether an ad was watched to the
+/// end.
+Future<bool> _watchAdOrUpgrade(
+  BuildContext context,
+  AdKind ad, {
+  required String title,
+  required String premium,
+}) async {
+  final offered = RewardedAds.offered && context.read<NewsStore>().showsAd(ad);
   final watch = await showGlassSheet<bool>(
     context,
     title: title,
     builder: (sheet) => [
-      if (RewardedAds.offered)
+      if (offered)
         ListTile(
           leading: const Icon(Icons.play_circle_outline),
           title: const Text('Watch a short ad'),
-          subtitle: const Text('Once, for this document. No account needed.'),
+          subtitle: Text(
+            ad == AdKind.watermark
+                ? 'For one PDF of this document. No account needed.'
+                : 'Once, for this document. No account needed.',
+          ),
           onTap: () => Navigator.pop(sheet, true),
         ),
       ListTile(
